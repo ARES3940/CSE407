@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Dark Data Laboratory — Research Project
 
 A Proxmox-based experimental infrastructure for quantifying the storage-related carbon impact of dark data and evaluating machine-learning-driven lifecycle policies. The experiment is implemented across four LXC containers and uses a 25 GB synthetic corpus to compare time-based, hybrid, and ML-enhanced data management strategies.
@@ -303,6 +302,3 @@ If you use this work or reference the methodology, please cite as:
 ```
 
 > **Note:** Replace `<org>/dark-data-lab` with the actual repository URL when publishing. The synthetic corpus and experimental methodology are designed for academic and research purposes. Carbon estimates rely on a proxy model and should be validated against facility-specific energy data before use in formal carbon accounting.
-=======
-# CSE407
->>>>>>> 94e3f4861f603652bfdd4218d3d7b6d118069c84
