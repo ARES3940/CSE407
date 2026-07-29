@@ -294,7 +294,7 @@ If you use this work or reference the methodology, please cite as:
             Evaluating Dark-Data Reduction Strategies and Their Storage-Related
             Carbon Impact},
   year   = {2026},
-  url    = {https://github.com/<org>/dark-data-lab},
+  url    = {https://github.com/ARES3940/CSE407},
   note   = {Experimental codebase and synthetic dataset. Carbon estimates rely
             on a storage-energy proxy model and are not direct physical
             measurements.}
