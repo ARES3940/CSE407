@@ -300,5 +300,3 @@ If you use this work or reference the methodology, please cite as:
             measurements.}
 }
 ```
-
-> **Note:** Replace `<org>/dark-data-lab` with the actual repository URL when publishing. The synthetic corpus and experimental methodology are designed for academic and research purposes. Carbon estimates rely on a proxy model and should be validated against facility-specific energy data before use in formal carbon accounting.
