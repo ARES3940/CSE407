@@ -1,0 +1,56 @@
+# Generated synthetic corpus
+data/
+corpus/
+white/
+grey/
+dark/
+synthetic_data/
+
+# Large generated experiment files
+*.bin
+*.img
+*.iso
+*.qcow2
+*.raw
+
+# Runtime logs
+*.log
+logs/
+*.out
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.bak
+*.swp
+
+# Proxmox and container artifacts
+snapshots/
+container-backups/
+vzdump-*
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+
+# Large detailed output
+results/classification_results.json
+results/rot_high_conf.txt
+results/rot_uncertain.txt
+results/salvageable_files.txt

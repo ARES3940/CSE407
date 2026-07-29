@@ -1,0 +1,304 @@
+# Dark Data Laboratory — Research Project
+
+A Proxmox-based experimental infrastructure for quantifying the storage-related carbon impact of dark data and evaluating machine-learning-driven lifecycle policies. The experiment is implemented across four LXC containers and uses a 25 GB synthetic corpus to compare time-based, hybrid, and ML-enhanced data management strategies.
+
+---
+
+## 1. Project Overview
+
+Digital storage infrastructure carries a measurable energy and carbon cost. Dark data — information assets that are retained but rarely or never accessed — represents a substantial and often unrecognised contributor to this cost. This project quantifies the potential carbon savings achievable through systematic dark-data reduction and compares the effectiveness of three lifecycle-policy strategies: a time-based threshold, a time-plus-deduplication hybrid, and an ML-driven classification approach.
+
+The experiment is conducted in a controlled Proxmox VE environment using four lightweight virtualised containers (LXC) that replicate the logical separation of storage, monitoring, compute, and archival tiers found in production data centres. A synthetic corpus of 25 GB is generated with categorised white, grey, and dark data to ensure reproducibility and eliminate dependence on proprietary or sensitive real-world data.
+
+---
+
+## 2. Research Questions
+
+| ID | Question |
+|----|----------|
+| **RQ1** | What is the estimated storage-related carbon impact of an active dark-data corpus, and how does it change after dark-data reduction? |
+| **RQ2** | How accurately can a Random Forest classifier with a KM (Keyword-in-Metadata plus Metadata) feature framework classify files into White, Grey, and Dark categories, and what confidence tiers emerge for dark-data files? |
+| **RQ3** | How do time-based, hybrid time-plus-deduplication, and ML-enhanced lifecycle policies compare in terms of storage freed and estimated CO₂ savings? |
+
+---
+
+## 3. Architecture
+
+The laboratory is deployed on a Proxmox VE host as four LXC containers (CT201–CT204), interconnected over a private virtual network. The architecture follows a tiered model:
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                   Proxmox VE Host                       │
+│                                                         │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌────────┐ │
+│  │  CT201   │  │  CT202   │  │  CT203   │  │ CT204  │ │
+│  │ Storage  │  │Monitor   │  │  ML      │  │ Cold   │ │
+│  │ & Gen    │  │          │  │  Classify│  │ Archive│ │
+│  └────┬─────┘  └────┬─────┘  └────┬─────┘  └───┬────┘ │
+│       │              │              │              │      │
+│       └──────────────┴──────────────┴──────────────┘      │
+│                     Shared Datastore                       │
+└─────────────────────────────────────────────────────────┘
+```
+
+- **CT201** hosts the primary datastore (`/mnt/datastore`) and serves as the experiment orchestration node, running data generation, the Prometheus exporter, and the RQ3 lifecycle-policy experiment.
+- **CT202** runs a monitoring stack (Prometheus + Grafana) that scrapes storage and carbon metrics from the exporter exposed by CT201 at `http://192.168.0.202:8000/metrics`.
+- **CT203** performs the machine-learning classification (RQ2) against the corpus stored on CT201.
+- **CT204** acts as a cold archive target; ML-identified ROT files may be migrated here as part of the Group B strategy.
+
+The full pipeline is orchestrated by `scripts/run_pipeline.sh`, which manages container startup, snapshot creation, and sequential execution of each experimental stage.
+
+---
+
+## 4. Container Roles
+
+| Container | ID | Role | Key Services | Mount Points |
+|-----------|----|------|-------------|--------------|
+| **CT201** | 201 | Storage & corpus generation | Data generator, Prometheus exporter, RQ3 experiment, results analysis | `/mnt/datastore`, `/mnt/cold-archive` |
+| **CT202** | 202 | Monitoring | Prometheus, Grafana, alerting | Scrapes metrics from CT201 (`:8000/metrics`) |
+| **CT203** | 203 | ML classification | Random Forest classifier (RQ2), confidence scoring | `/mnt/datastore` (read-only access to corpus) |
+| **CT204** | 204 | Cold archive | Archive storage for long-term retention | `/mnt/cold-archive` (destination for cold migration) |
+
+---
+
+## 5. Dataset Composition
+
+The synthetic corpus totals **25 GB** and is partitioned into three data categories, each reflecting a distinct access pattern and expected lifecycle:
+
+| Category | Size | File Count | File Types | Characteristics |
+|----------|------|-----------|------------|-----------------|
+| **White** | 5.000 GB | 1,332 | `.csv`, `.log` | Active business records; recent timestamps (2023–2025); regularly accessed |
+| **Grey** | 6.500 GB | 1,874 | `.csv`, `.log` | Semi-active records; intermediate timestamps (2021–2023); occasional access |
+| **Dark** | 13.502 GB | 2,220 | `.bak`, `.tmp`, `.csv` | Inactive or ROT (Redundant, Obsolete, Trivial); older timestamps (2017–2022); rarely or never accessed |
+
+The dark-data category is further composed of:
+- **ROT binary** (40%): `.bak` files with mixed binary and text content, simulating obsolete backups
+- **ROT text** (25%): `.tmp` files representing temporary or junk data
+- **Salvageable** (20%): `.csv` files that may retain business value despite age
+- **Duplicates of white files** (15%): exact copies of white-category CSV files placed into the dark directory, testing deduplication effectiveness
+
+The corpus is generated deterministically (seed `42`) using the `Faker` library for synthetic content, ensuring full reproducibility.
+
+---
+
+## 6. Methodology
+
+### RQ1 — Carbon Impact Estimation
+
+Carbon emissions are estimated using a **storage-energy proxy model** rather than direct physical power measurements. The model is defined as:
+
+```
+CF_penalty (kg CO₂/hr) = PUE × ε × V_dark (GB) × C_carbon
+```
+
+where:
+- **PUE** = 1.58 (Power Usage Effectiveness, facility-level multiplier)
+- **ε** = 0.00065 kWh/GB/hr (per-gigabyte storage energy proxy)
+- **C_carbon** = 0.596 kg CO₂/kWh (regional carbon intensity of electricity)
+
+The model is applied to baseline and post-reduction dark-data volumes to estimate the change in hourly and annual carbon equivalent. The proxy is a simplification and should not be interpreted as a direct measurement of physical power draw. Details and caveats are discussed in Section 10 (Limitations).
+
+### RQ2 — Classification Framework
+
+The Random Forest classifier (KM framework) operates on a feature vector constructed from:
+- **Text content**: TF-IDF vectorisation of a 4 KB random sample from each file (`max_features=3000`, `ngram_range=(1,2)`)
+- **Metadata features**: log-transformed file age (days), log-transformed file size (KB), and file extension code
+
+A 5-fold stratified cross-validation yields the reported accuracy and F1 scores. For dark-data files, a confidence-based tiering system classifies predictions into:
+- **High-confidence ROT** (predicted dark probability ≥ 0.80)
+- **Uncertain ROT** (0.60 ≤ probability < 0.80)
+- **Salvageable** (probability < 0.60) — files predicted as non-dark and potentially recoverable
+
+### RQ3 — Lifecycle Policy Comparison
+
+Three experimental groups are compared on the same dark-data corpus:
+
+| Group | Method | Description |
+|-------|--------|-------------|
+| **A** | Time-based (dry-run) | Simulates deletion of files older than 5 years; corpus remains untouched |
+| **C** | Hybrid (time + dedup) | Deletes files > 5 years old, then runs `fdupes` to remove duplicates from survivors |
+| **B** | ML-driven (dedup + ML + cold) | Deletes high-confidence ML-identified ROT files from Group C survivors, then migrates remaining aged files (> 3 years) to cold storage (CT204) |
+
+Each group's storage freed and estimated annual CO₂ saving are reported relative to the same baseline. Group A is a dry-run simulation; Groups B and C execute real deletions and migrations on the surviving corpus.
+
+---
+
+## 7. Installation Requirements
+
+### Host System
+- **Proxmox VE** (version ≥ 7.0 recommended) with LXC support enabled
+- At least **50 GB** of free storage for the datastore and container rootfs
+- At least **8 GB RAM** and **4 CPU cores** allocated to the experiment environment
+- Network connectivity between containers (default private bridge `vmbr0` or equivalent)
+
+### Software Dependencies
+
+Python packages (installed in each relevant container):
+
+```
+numpy>=1.24
+pandas>=2.0
+scikit-learn>=1.3
+prometheus-client>=0.19
+faker>=19.0
+```
+
+System packages (installed at container build time):
+- `fdupes` — required for Group C deduplication in RQ3
+- `curl` — used by the pipeline script for exporter health checks
+- `git` — for repository cloning
+
+### Container Preparation
+- CT201: Debian/Ubuntu base; `/mnt/datastore` and `/mnt/cold-archive` directories pre-created
+- CT202: Prometheus + Grafana stack pre-configured to scrape `http://192.168.0.202:8000/metrics`
+- CT203: Python environment with scikit-learn and dependencies installed; access to `/mnt/datastore` on CT201
+- CT204: Minimal storage target for cold migration
+
+---
+
+## 8. Reproduction Instructions
+
+### Prerequisites
+1. Deploy the four LXC containers on Proxmox VE (CT201–CT204) as described in Section 4.
+2. Clone the repository into each container's `/root/` directory (or a shared mount accessible from CT201 and CT203).
+3. Install all Python dependencies from `requirements.txt` in the relevant containers.
+4. Ensure `fdupes` is installed on CT201.
+
+### Running the Full Pipeline
+
+```bash
+# From CT201, execute the orchestrating script
+bash scripts/run_pipeline.sh 25 5 15
+```
+
+Arguments (with defaults):
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `CORPUS_GB` | `25` | Target size of the synthetic corpus in GB |
+| `BASELINE_MIN` | `5` | Duration (minutes) of baseline monitoring before intervention |
+| `POSTCHANGE_MIN` | `15` | Duration (minutes) of post-change monitoring after intervention |
+
+### Pipeline Stages
+The orchestrating script executes seven stages in order:
+
+1. **Container verification** — confirms all four containers are running
+2. **Snapshot creation** — snapshots CT201 and CT203 for rollback capability
+3. **Corpus generation** — runs `generate_data.py` to produce the 25 GB synthetic corpus
+4. **Exporter startup** — launches the Prometheus metrics exporter on CT201 (port 8000)
+5. **RQ2 classification** — runs `km_classifier.py` on CT203; results are written to `/mnt/datastore/results/`
+6. **RQ3 experiment** — executes the three-group lifecycle-policy comparison on CT201
+7. **Results consolidation** — runs `results_analysis.py` to produce a summary of all findings
+
+### Individual Scripts
+
+| Script | Purpose | Container |
+|--------|---------|-----------|
+| `scripts/generate_data.py [GB]` | Generate synthetic corpus | CT201 |
+| `scripts/km_classifier.py` | RQ2 Random Forest classification | CT203 |
+| `scripts/rq3_experiment.py [baseline] [post] [interval]` | RQ3 lifecycle comparison | CT201 |
+| `scripts/results_analysis.py` | Consolidated results display | CT201 |
+| `scripts/dark_data_exporter.py` | Prometheus metrics server | CT201 |
+| `scripts/run_pipeline.sh [GB] [baseline] [post]` | Full orchestration | CT201 |
+
+---
+
+## 9. Results
+
+### RQ2 — Classification Performance
+
+| Metric | Value |
+|--------|-------|
+| 5-fold CV Accuracy | 93.90% |
+| 5-fold CV Macro F1 | 93.55% |
+| Total files classified | 5,426 |
+| Dark files analysed | 2,220 |
+| High-confidence ROT (≥ 80%) | 1,544 (69.6%) |
+| Uncertain ROT (60–80%) | 452 (20.4%) |
+| Salvageable (< 60%) | 224 (10.1%) |
+| Salvageable → predicted White | 50 |
+
+### RQ3 — Lifecycle Policy Comparison
+
+| Metric | Group A (Time) | Group C (Hybrid) | Group B (ML-driven) |
+|--------|---------------|------------------|---------------------|
+| Baseline dark data (GB) | 13.5021 | 13.5021 | 13.5021 |
+| Remaining after reduction (GB) | 3.1929 | 3.1225 | 0.0993 |
+| Storage freed (GB) | 10.3092 | 10.3796 | 13.4028 |
+| Annual CO₂ saving (kg/yr) | 55.2770 | 55.6548 | 71.7206 |
+| B vs A improvement | — | — | **29.7%** |
+
+**Notes on the table:**
+- Group A is a simulated dry-run; no files are actually deleted.
+- Group C frees marginally more than Group A through deduplication of duplicate white copies in the dark corpus (0.0704 GB additional).
+- Group B achieves the largest reduction (13.4 GB, 99.3%) by combining deduplication, ML-based ROT identification, and cold archival of aged non-ROT files.
+- All carbon values are estimates from the storage-energy proxy model and are not derived from direct physical power measurements.
+
+---
+
+## 10. Limitations
+
+1. **Proxy-based carbon model.** The CO₂ estimates are derived from a storage-energy proxy model and do not represent direct physical power measurements. The per-gigabyte energy coefficient (ε) and carbon intensity factor (C_carbon) are assumptions that may not reflect the specific hardware, facility, or grid mix of any particular deployment. Results should be interpreted as indicative of relative savings between strategies, not as absolute carbon accounting.
+
+2. **Synthetic corpus.** The corpus is generated from synthetic content (using the `Faker` library) and does not reflect the characteristics of any real organisation's data. File sizes, formats, access patterns, and duplication structures are generated from simplified distributions.
+
+3. **Single-run evaluation.** The reported results reflect a single experiment run with fixed random seeds (42 for corpus generation, 7 for classification). Different seeds would produce different file distributions and classification outcomes, though the general pattern is expected to hold.
+
+4. **Container isolation constraints.** The ML classifier (CT203) accesses the datastore over a shared mount, but the experiment environment does not replicate the full I/O latency, storage controller behaviour, or network topology of a production system.
+
+5. **RQ3 real-vs-simulated asymmetry.** Group A is a dry-run simulation only, while Groups B and C execute real deletions and migrations. The comparison is meaningful for relative strategy evaluation but should not be extrapolated to absolute savings without independent validation on real infrastructure.
+
+6. **Limited scope of "carbon."** The model accounts for storage energy only and excludes compute, networking, cooling, and end-of-life hardware manufacturing impacts. A full lifecycle assessment would require a more comprehensive model.
+
+7. **fdupes dependency.** Group C's deduplication step depends on the `fdupes` utility being installed and available within CT201. If `fdupes` is absent, the deduplication phase is skipped and Group C effectively degenerates to Group A.
+
+---
+
+## 11. Repository Structure
+
+```
+dark-data-lab/
+├── .gitignore                  # Ignores generated data, logs, secrets, and large outputs
+├── README.md                   # This file
+├── requirements.txt            # Python package dependencies
+├── config/                     # (Empty) Container configuration directory
+├── docs/                       # (Empty) Documentation directory
+├── screenshots/                # (Empty) Dashboard screenshots directory
+├── results/                    # Experiment outputs (committed selectively)
+│   ├── classification_meta.json    # RQ2 CV metrics and confidence-tier counts
+│   ├── classification_results.json # Per-file classification predictions (gitignored)
+│   ├── rq3_summary.json            # RQ3 final comparison summary
+│   ├── rq3_timeline.csv            # Time-series of storage/CF measurements
+│   ├── rot_high_conf.txt           # High-confidence ROT filenames
+│   ├── rot_uncertain.txt           # Uncertain ROT filenames
+│   └── salvageable_files.txt       # Salvageable files predicted as non-dark
+└── scripts/
+    ├── run_pipeline.sh           # Full orchestration script (Section 8)
+    ├── generate_data.py          # Synthesises white/grey/dark corpus (RQ1 data)
+    ├── km_classifier.py          # Random Forest + confidence tiers (RQ2)
+    ├── rq3_experiment.py         # Three-group lifecycle comparison (RQ3)
+    ├── results_analysis.py       # Consolidated results display
+    └── dark_data_exporter.py     # Prometheus metrics exporter (CT201 → CT202)
+```
+
+---
+
+## 12. Citation
+
+If you use this work or reference the methodology, please cite as:
+
+```bibtex
+@misc{darkdatalab2026,
+  author = {{Dark Data Laboratory}},
+  title  = {Dark Data Laboratory — Proxmox-Based Research Infrastructure for
+            Evaluating Dark-Data Reduction Strategies and Their Storage-Related
+            Carbon Impact},
+  year   = {2026},
+  url    = {https://github.com/<org>/dark-data-lab},
+  note   = {Experimental codebase and synthetic dataset. Carbon estimates rely
+            on a storage-energy proxy model and are not direct physical
+            measurements.}
+}
+```
+
+> **Note:** Replace `<org>/dark-data-lab` with the actual repository URL when publishing. The synthetic corpus and experimental methodology are designed for academic and research purposes. Carbon estimates rely on a proxy model and should be validated against facility-specific energy data before use in formal carbon accounting.
