@@ -96,7 +96,9 @@ where:
 - **ε** = 0.00065 kWh/GB/hr (per-gigabyte storage energy proxy)
 - **C_carbon** = 0.596 kg CO₂/kWh (regional carbon intensity of electricity)
 
-The model is applied to baseline and post-reduction dark-data volumes to estimate the change in hourly and annual carbon equivalent. The proxy is a simplification and should not be interpreted as a direct measurement of physical power draw. Details and caveats are discussed in Section 10 (Limitations).
+The model is applied to baseline and post-reduction dark-data volumes to estimate the change in hourly and annual carbon equivalent. The proxy is a simplification and should not be interpreted as a direct measurement of physical power draw. Details and caveats are discussed in Section 11 (Limitations).
+
+> **Note on the proportionality assumption.** The project's power model previously used a simple proportionality assumption (energy proportional to data volume), which is the same assumption critiqued in Schien et al. (2025) "Global datacentre electricity consumption is not correlated with data demand" (Energy Policy, Vol. 209, 2026) as a flaw in Castro et al. (2024). The updated `power_model.py` partially addresses this by adding idle power per active storage unit and per-category replication factors, though workload-level heterogeneity (e.g., AI inference vs. cold storage vs. video streaming) remains outside the model's scope. Carbon estimates remain indicative of relative savings between strategies rather than absolute accounting.
 
 ### RQ2 — Classification Framework
 
@@ -123,7 +125,40 @@ Each group's storage freed and estimated annual CO₂ saving are reported relati
 
 ---
 
-## 7. Installation Requirements
+## 7. Extended Power Model
+
+The `scripts/power_model.py` module centralises all carbon calculations and extends the simple proportionality model used in the methodology with three additions:
+
+| Parameter | Symbol | Value | Description |
+|-----------|--------|-------|-------------|
+| Power Usage Effectiveness | PUE | 1.58 | Facility-level multiplier |
+| Storage energy proxy | ε | 0.00065 kWh/GB/hr | Per-gigabyte storage energy |
+| Carbon intensity | C | 0.596 kg CO₂/kWh | Bangladesh grid (SREDA) |
+| Idle power per unit | P_IDLE | 0.003 kW per 10 GB | Power drawn by an active but idle storage unit |
+| Backup overhead | — | 8% of proportional storage power | Infrastructure overhead for backup systems |
+| Replication (white) | R_w | 3× | White data replication factor |
+| Replication (grey) | R_g | 2× | Grey data replication factor |
+| Replication (dark) | R_d | 2× | Dark data replication factor |
+| Replication (cold) | R_c | 1× | Cold archive replication factor |
+| Deprovisioning lag | τ | 7 days | Time constant for exponential savings accrual |
+
+The total power draw is computed as:
+
+```
+P_total = PUE × (P_storage + P_idle + P_backup)
+```
+
+where `P_storage` sums per-category replicated storage energy, `P_idle` scales with the number of active 10 GB units, and `P_backup` is 8% of `P_storage`. Power savings from deletion accrue gradually following an exponential model:
+
+```
+CF_saved(t) = CF_theoretical × (1 − e^(−t / τ))
+```
+
+with τ = 7 days. At day 7, approximately 63% of theoretical savings are realised; at day 30, approximately 95%.
+
+---
+
+## 8. Installation Requirements
 
 ### Host System
 - **Proxmox VE** (version ≥ 7.0 recommended) with LXC support enabled
@@ -143,6 +178,9 @@ prometheus-client>=0.19
 faker>=19.0
 ```
 
+- `scripts/power_model.py` uses only the Python standard library (`math`); no additional packages are required.
+- `scripts/multi_org_simulation.py` imports from `power_model.py`; ensure `power_model.py` is present at `/root/` on CT203 before running the multi-org simulation.
+
 System packages (installed at container build time):
 - `fdupes` — required for Group C deduplication in RQ3
 - `curl` — used by the pipeline script for exporter health checks
@@ -156,7 +194,7 @@ System packages (installed at container build time):
 
 ---
 
-## 8. Reproduction Instructions
+## 9. Reproduction Instructions
 
 ### Prerequisites
 1. Deploy the four LXC containers on Proxmox VE (CT201–CT204) as described in Section 4.
@@ -180,7 +218,7 @@ Arguments (with defaults):
 | `POSTCHANGE_MIN` | `15` | Duration (minutes) of post-change monitoring after intervention |
 
 ### Pipeline Stages
-The orchestrating script executes seven stages in order:
+The orchestrating script executes eight stages in order:
 
 1. **Container verification** — confirms all four containers are running
 2. **Snapshot creation** — snapshots CT201 and CT203 for rollback capability
@@ -188,7 +226,8 @@ The orchestrating script executes seven stages in order:
 4. **Exporter startup** — launches the Prometheus metrics exporter on CT201 (port 8000)
 5. **RQ2 classification** — runs `km_classifier.py` on CT203; results are written to `/mnt/datastore/results/`
 6. **RQ3 experiment** — executes the three-group lifecycle-policy comparison on CT201
-7. **Results consolidation** — runs `results_analysis.py` to produce a summary of all findings
+7b. **Multi-org simulation** — runs `multi_org_simulation.py` on CT203; results written to `/mnt/datastore/results/multi_org_simulation.json`
+8. **Results consolidation** — runs `results_analysis.py` to produce a summary of all findings
 
 ### Individual Scripts
 
@@ -198,12 +237,14 @@ The orchestrating script executes seven stages in order:
 | `scripts/km_classifier.py` | RQ2 Random Forest classification | CT203 |
 | `scripts/rq3_experiment.py [baseline] [post] [interval]` | RQ3 lifecycle comparison | CT201 |
 | `scripts/results_analysis.py` | Consolidated results display | CT201 |
-| `scripts/dark_data_exporter.py` | Prometheus metrics server | CT201 |
+| `scripts/dark_data_exporter.py` | Prometheus metrics exporter | CT201 |
+| `scripts/power_model.py` | Centralised carbon/power calculations | Shared |
+| `scripts/multi_org_simulation.py` | Multi-org dark-data carbon simulation | CT203 |
 | `scripts/run_pipeline.sh [GB] [baseline] [post]` | Full orchestration | CT201 |
 
 ---
 
-## 9. Results
+## 10. Results
 
 ### RQ2 — Classification Performance
 
@@ -234,9 +275,30 @@ The orchestrating script executes seven stages in order:
 - Group B achieves the largest reduction (13.4 GB, 99.3%) by combining deduplication, ML-based ROT identification, and cold archival of aged non-ROT files.
 - All carbon values are estimates from the storage-energy proxy model and are not derived from direct physical power measurements.
 
+### Multi-Organisation Simulation
+
+Results are written to `results/multi_org_simulation.json` after running `multi_org_simulation.py` on CT203.
+
+| Metric | Org A — Healthcare (HIPAA) | Org B — Financial (SOX) | Org C — General Enterprise |
+|--------|---------------------------|------------------------|---------------------------|
+| Dark data (GB) | 12.00 | 15.25 | 13.50 |
+| Mandatory hold (GB) | 4.20 | 6.86 | 0.00 |
+| Removable dark data (GB) | 7.80 | 8.39 | 13.50 |
+| Baseline CF (kg CO₂/hr) | 0.01469 | 0.018669 | 0.016526 |
+| Post-ML CF (kg CO₂/hr) | 0.005142 | 0.008401 | 0.000000 |
+| Annual CO₂ saving (kg/yr) | 83.646 | 89.946 | 144.772 |
+| Saving at day 7 (kg CO₂/hr) | 0.006036 | 0.006491 | 0.010447 |
+| Saving at day 30 (kg CO₂/hr) | 0.009417 | 0.010127 | 0.016299 |
+
+**Notes:**
+- Mandatory hold fractions reflect legal/regulatory constraints (HIPAA 6-10 yr hold for Healthcare, SOX 7 yr for Financial Services, none for General Enterprise).
+- Post-ML CF for Org C is zero because no mandatory hold exists, so all dark data is removable.
+- Deprovisioning-lag-adjusted savings use the exponential model with τ=7 days from `power_model.py`; savings accrue gradually after deletion, reaching ~63% of theoretical maximum by day 7 and ~95% by day 30.
+- All values are indicative of relative savings between strategies and are not absolute carbon accounting.
+
 ---
 
-## 10. Limitations
+## 11. Limitations
 
 1. **Proxy-based carbon model.** The CO₂ estimates are derived from a storage-energy proxy model and do not represent direct physical power measurements. The per-gigabyte energy coefficient (ε) and carbon intensity factor (C_carbon) are assumptions that may not reflect the specific hardware, facility, or grid mix of any particular deployment. Results should be interpreted as indicative of relative savings between strategies, not as absolute carbon accounting.
 
@@ -254,7 +316,7 @@ The orchestrating script executes seven stages in order:
 
 ---
 
-## 11. Repository Structure
+## 12. Repository Structure
 
 ```
 dark-data-lab/
@@ -273,17 +335,19 @@ dark-data-lab/
 │   ├── rot_uncertain.txt           # Uncertain ROT filenames
 │   └── salvageable_files.txt       # Salvageable files predicted as non-dark
 └── scripts/
-    ├── run_pipeline.sh           # Full orchestration script (Section 8)
+    ├── run_pipeline.sh           # Full orchestration script (Section 9)
     ├── generate_data.py          # Synthesises white/grey/dark corpus (RQ1 data)
     ├── km_classifier.py          # Random Forest + confidence tiers (RQ2)
     ├── rq3_experiment.py         # Three-group lifecycle comparison (RQ3)
     ├── results_analysis.py       # Consolidated results display
-    └── dark_data_exporter.py     # Prometheus metrics exporter (CT201 → CT202)
+    ├── dark_data_exporter.py     # Prometheus metrics exporter (CT201 → CT202)
+    ├── power_model.py            # Centralised carbon/power calculations (idle, replication, deprovisioning lag)
+    └── multi_org_simulation.py   # Multi-org dark-data carbon simulation (CT203)
 ```
 
 ---
 
-## 12. Citation
+## 13. Citation
 
 If you use this work or reference the methodology, please cite as:
 
