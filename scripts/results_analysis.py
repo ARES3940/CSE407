@@ -59,4 +59,17 @@ if os.path.exists(log):
 
 print("\n" + "=" * 68)
 print("  Paste these figures into your LaTeX results tables.")
+# Multi-org simulation results
+mo = load("multi_org_simulation.json")
+if mo:
+    print("\nMulti-Organization Simulation")
+    print("-" * 68)
+    W = 26
+    print(f"  {'Organization':<{W}} {'Dark GB':>8} {'Baseline kg/yr':>15} {'After ML kg/yr':>15} {'Saving kg/yr':>13}")
+    print("  " + "-" * 64)
+    for org, d in mo.items():
+        short = org.replace("Org_", "").replace("_", " ")
+        print(f"  {short:<{W}} {d['dark_gb']:>8.2f} {d['annual_baseline_kg']:>15.4f} "
+              f"{d['annual_post_ml_kg']:>15.4f} {d['annual_saving_kg']:>13.4f}")
+    print(f"\n  Note: deprov lag reduces realised savings to ~63% at day 7, ~95% at day 30")
 print("=" * 68)

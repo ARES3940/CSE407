@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import os, sys, re, subprocess, shutil, time, json, datetime, csv
+sys.path.insert(0, '/root')
+from power_model import cf_penalty, annual, PUE, EPSILON, CARBON
 
 BASE    = "/mnt/datastore/dark"
 COLD    = "/mnt/cold-archive"
@@ -7,9 +9,6 @@ RESULTS = "/mnt/datastore/results"
 os.makedirs(RESULTS, exist_ok=True)
 os.makedirs(COLD,    exist_ok=True)
 
-EPSILON            = 0.00065
-PUE                = 1.58
-CARBON             = 0.596
 CUTOFF_YEARS_A     = 5
 COLD_MIGRATE_YEARS = 3
 ROT_HIGH_THRESHOLD = 0.80
@@ -29,7 +28,7 @@ def count_files(path):
     if not os.path.exists(path): return 0
     return sum(1 for f in os.listdir(path) if os.path.isfile(os.path.join(path,f)))
 
-def cf(gb): return PUE * EPSILON * gb * CARBON
+from power_model import cf_penalty as cf
 
 def snapshot(phase, path=BASE):
     gb = size_gb(path); n = count_files(path); penalty = cf(gb)

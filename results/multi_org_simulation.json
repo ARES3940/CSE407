@@ -1,0 +1,47 @@
+{
+  "Org_A_Healthcare": {
+    "industry": "Healthcare",
+    "retention_norm": "HIPAA (6-10 yr legal hold)",
+    "total_gb": 25.0,
+    "dark_gb": 12.0,
+    "mandatory_dark_gb": 4.2,
+    "removable_dark_gb": 7.8,
+    "baseline_cf_per_hr": 0.01469,
+    "post_ml_cf_per_hr": 0.005142,
+    "annual_baseline_kg": 128.6862,
+    "annual_post_ml_kg": 45.0402,
+    "annual_saving_kg": 83.646,
+    "saved_day7_kg_hr": 0.006036,
+    "saved_day30_kg_hr": 0.009417
+  },
+  "Org_B_Finance": {
+    "industry": "Financial Services",
+    "retention_norm": "SOX (7 yr mandatory)",
+    "total_gb": 25.0,
+    "dark_gb": 15.25,
+    "mandatory_dark_gb": 6.8625,
+    "removable_dark_gb": 8.3875,
+    "baseline_cf_per_hr": 0.018669,
+    "post_ml_cf_per_hr": 0.008401,
+    "annual_baseline_kg": 163.5387,
+    "annual_post_ml_kg": 73.5924,
+    "annual_saving_kg": 89.9463,
+    "saved_day7_kg_hr": 0.006491,
+    "saved_day30_kg_hr": 0.010127
+  },
+  "Org_C_Enterprise": {
+    "industry": "General Enterprise",
+    "retention_norm": "No mandated framework",
+    "total_gb": 25.0,
+    "dark_gb": 13.5,
+    "mandatory_dark_gb": 0.0,
+    "removable_dark_gb": 13.5,
+    "baseline_cf_per_hr": 0.016526,
+    "post_ml_cf_per_hr": 0.0,
+    "annual_baseline_kg": 144.772,
+    "annual_post_ml_kg": 0.0,
+    "annual_saving_kg": 144.772,
+    "saved_day7_kg_hr": 0.010447,
+    "saved_day30_kg_hr": 0.016299
+  }
+}

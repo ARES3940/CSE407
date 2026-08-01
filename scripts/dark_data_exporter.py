@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 from prometheus_client import start_http_server, Gauge
-import os, time, subprocess, datetime
+import os, time, subprocess, datetime, sys
+sys.path.insert(0, '/root')
+from power_model import cf_penalty, annual, PUE, EPSILON, CARBON, p_total
 
 BASE    = "/mnt/datastore"
 COLD    = "/mnt/cold-archive"
-EPSILON = 0.00065
-PUE     = 1.58
-CARBON  = 0.596
 
 g_bytes     = Gauge('darkdata_storage_bytes',    'Storage bytes',         ['category'])
 g_count     = Gauge('darkdata_file_count',       'File count',            ['category'])
@@ -36,7 +35,7 @@ def collect():
     g_count.labels(category="cold").set(file_count(COLD))
     dark_gb   = sizes["dark"] / (1024**3)
     active_gb = sum(sizes[c] for c in ["white","grey","dark"]) / (1024**3)
-    cf_hr     = PUE * EPSILON * dark_gb * CARBON
+    cf_hr = cf_penalty(dark_gb)
     g_cf.set(cf_hr)
     g_total.set(active_gb)
     g_cf_annual.set(cf_hr * 8760)

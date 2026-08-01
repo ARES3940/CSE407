@@ -85,9 +85,13 @@ echo "[6/7] RQ3 — Three-group experiment on CT$CT_STORAGE..."
 echo "      Groups: A (time-based dry-run) | C (hybrid) | B (ML-driven)"
 pct exec $CT_STORAGE -- python3 /root/rq3_experiment.py \
     $BASELINE_MIN $POSTCHANGE_MIN $INTERVAL_SEC
+echo ""
+echo "[7/7] Multi-organization simulation (CT$CT_ML)..."
+pct exec $CT_ML -- python3 /root/multi_org_simulation.py
 
 echo ""
-echo "[7/7] Consolidated results..."
+echo ""
+echo "[8/8] Consolidated results..."
 pct exec $CT_STORAGE -- python3 /root/results_analysis.py
 
 echo ""
