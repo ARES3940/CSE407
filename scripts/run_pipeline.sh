@@ -19,7 +19,7 @@ echo "  Started: $(date)"
 echo "=========================================================="
 
 echo ""
-echo "[1/7] Checking containers..."
+echo "[1/8] Checking containers..."
 for ct in $CT_STORAGE $CT_MONITOR $CT_ML $CT_COLD; do
     status=$(pct status $ct 2>/dev/null | awk '{print $2}')
     if [ "$status" != "running" ]; then
@@ -31,7 +31,7 @@ for ct in $CT_STORAGE $CT_MONITOR $CT_ML $CT_COLD; do
 done
 
 echo ""
-echo "[2/7] Snapshotting CT$CT_STORAGE and CT$CT_ML..."
+echo "[2/8] Snapshotting CT$CT_STORAGE and CT$CT_ML..."
 for ct in $CT_STORAGE $CT_ML; do
     pct snapshot $ct pre_experiment \
         --description "Before ${CORPUS_GB}GB run $(date +%Y-%m-%d)" 2>/dev/null \
@@ -40,27 +40,29 @@ for ct in $CT_STORAGE $CT_ML; do
 done
 
 echo ""
-echo "[3/7] Generating ${CORPUS_GB} GB corpus on CT$CT_STORAGE..."
+echo "[3/8] Generating ${CORPUS_GB} GB corpus on CT$CT_STORAGE..."
 pct exec $CT_STORAGE -- python3 /root/generate_data.py $CORPUS_GB
 
 echo ""
-echo "[4/7] Starting carbon exporter on CT$CT_STORAGE (port 8000)..."
-pct exec $CT_STORAGE -- bash -c "
-    pkill -f dark_data_exporter.py 2>/dev/null || true
-    nohup python3 /root/dark_data_exporter.py > /root/exporter.log 2>&1 &
-    echo '  Exporter launched, waiting 8s for startup...'
-    sleep 8
-    METRICS=\$(curl -s http://localhost:8000/metrics 2>/dev/null | grep -c darkdata_storage || true)
-    if [ \"\$METRICS\" -gt 0 ]; then
-        echo '  Exporter OK — metrics confirmed on :8000'
-    else
-        echo '  WARNING: exporter metrics not yet visible — check /root/exporter.log'
-        echo '  Continuing anyway (exporter may still be initialising)'
-    fi
-"
+echo "[4/8] Starting carbon exporter on CT$CT_STORAGE (port 8000)..."
+pct exec $CT_STORAGE -- pkill -f dark_data_exporter.py 2>/dev/null || true
+sleep 1
+pct exec $CT_STORAGE -- bash -c 'setsid python3 /root/dark_data_exporter.py > /root/exporter.log 2>&1 < /dev/null &'
+echo "  Exporter launched, waiting 10s for startup..."
+sleep 10
+METRICS=$(pct exec $CT_STORAGE -- curl -s http://localhost:8000/metrics 2>/dev/null | grep -c darkdata_storage || true)
+if [ "${METRICS:-0}" -gt 0 ]; then
+    echo "  Exporter OK — metrics confirmed on :8000"
+else
+    echo "  ERROR: exporter is running but metrics are unavailable"
+    echo "  ----- exporter.log -----"
+    pct exec $CT_STORAGE -- cat /root/exporter.log 2>/dev/null || true
+    echo "  ------------------------"
+    exit 1
+fi
 
 echo ""
-echo "[5/7] RQ2 — KM classifier on CT$CT_ML (5-fold CV + confidence tiers)..."
+echo "[5/8] RQ2 — KM classifier on CT$CT_ML (5-fold CV + confidence tiers)..."
 pct exec $CT_ML -- python3 /root/km_classifier.py
 
 echo "  Verifying classifier outputs..."
@@ -81,12 +83,12 @@ pct exec $CT_STORAGE -- bash -c "
 "
 
 echo ""
-echo "[6/7] RQ3 — Three-group experiment on CT$CT_STORAGE..."
+echo "[6/8] RQ3 — Three-group experiment on CT$CT_STORAGE..."
 echo "      Groups: A (time-based dry-run) | C (hybrid) | B (ML-driven)"
 pct exec $CT_STORAGE -- python3 /root/rq3_experiment.py \
     $BASELINE_MIN $POSTCHANGE_MIN $INTERVAL_SEC
 echo ""
-echo "[7/7] Multi-organization simulation (CT$CT_ML)..."
+echo "[7/8] Multi-organization simulation on CT$CT_ML..."
 pct exec $CT_ML -- python3 /root/multi_org_simulation.py
 
 echo ""

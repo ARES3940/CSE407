@@ -250,29 +250,29 @@ The orchestrating script executes eight stages in order:
 
 | Metric | Value |
 |--------|-------|
-| 5-fold CV Accuracy | 93.90% |
-| 5-fold CV Macro F1 | 93.55% |
+| 5-fold CV Accuracy | 94.23% |
+| 5-fold CV Macro F1 | 93.93% |
 | Total files classified | 5,426 |
 | Dark files analysed | 2,220 |
-| High-confidence ROT (≥ 80%) | 1,544 (69.6%) |
-| Uncertain ROT (60–80%) | 452 (20.4%) |
-| Salvageable (< 60%) | 224 (10.1%) |
-| Salvageable → predicted White | 50 |
+| High-confidence ROT (≥ 80%) | 1,508 (67.9%) |
+| Uncertain ROT (60–80%) | 469 (21.1%) |
+| Salvageable (< 60%) | 243 (10.9%) |
+| Salvageable → predicted White | 57 |
 
 ### RQ3 — Lifecycle Policy Comparison
 
 | Metric | Group A (Time) | Group C (Hybrid) | Group B (ML-driven) |
 |--------|---------------|------------------|---------------------|
 | Baseline dark data (GB) | 13.5021 | 13.5021 | 13.5021 |
-| Remaining after reduction (GB) | 3.1929 | 3.1225 | 0.0993 |
-| Storage freed (GB) | 10.3092 | 10.3796 | 13.4028 |
-| Annual CO₂ saving (kg/yr) | 55.2770 | 55.6548 | 71.7206 |
-| B vs A improvement | — | — | **29.7%** |
+| Remaining after reduction (GB) | 3.1661 | 3.1029 | 0.1170 |
+| Storage freed (GB) | 10.3360 | 10.3992 | 13.3851 |
+| Annual CO₂ saving (kg/yr) | 110.8414 | 111.5191 | 143.5398 |
+| B vs A improvement | — | — | **29.5%** |
 
 **Notes on the table:**
 - Group A is a simulated dry-run; no files are actually deleted.
-- Group C frees marginally more than Group A through deduplication of duplicate white copies in the dark corpus (0.0704 GB additional).
-- Group B achieves the largest reduction (13.4 GB, 99.3%) by combining deduplication, ML-based ROT identification, and cold archival of aged non-ROT files.
+- Group C frees marginally more than Group A through deduplication of duplicate white copies in the dark corpus (0.0632 GB additional).
+- Group B achieves the largest reduction (13.39 GB, 99.1%) by combining deduplication, ML-based ROT identification, and cold archival of aged non-ROT files.
 - All carbon values are estimates from the storage-energy proxy model and are not derived from direct physical power measurements.
 
 ### Multi-Organisation Simulation

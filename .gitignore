@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Generated synthetic corpus
 data/
 corpus/
@@ -55,7 +54,10 @@ results/classification_results.json
 results/rot_high_conf.txt
 results/rot_uncertain.txt
 results/salvageable_files.txt
-=======
+
+# Cleanup script (not versioned)
+scripts/cleanup.sh
+
 ## Core latex/pdflatex auxiliary files:
 *.aux
 *.lof
@@ -387,4 +389,3 @@ TSWLatexianTemp*
 # option is specified. Footnotes are the stored in a file with suffix Notes.bib.
 # Uncomment the next line to have this generated file ignored.
 #*Notes.bib
->>>>>>> 94e3f4861f603652bfdd4218d3d7b6d118069c84
