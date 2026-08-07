@@ -277,21 +277,26 @@ The orchestrating script executes eight stages in order:
 
 ### Multi-Organisation Simulation
 
-Results are written to `results/multi_org_simulation.json` after running `multi_org_simulation.py` on CT203.
+Applying the extended power model to three simulated organisation profiles at a fixed 25 GB total storage each:
 
-| Metric | Org A — Healthcare (HIPAA) | Org B — Financial (SOX) | Org C — General Enterprise |
-|--------|---------------------------|------------------------|---------------------------|
-| Dark data (GB) | 12.00 | 15.25 | 13.50 |
-| Mandatory hold (GB) | 4.20 | 6.86 | 0.00 |
-| Removable dark data (GB) | 7.80 | 8.39 | 13.50 |
-| Baseline CF (kg CO₂/hr) | 0.01469 | 0.018669 | 0.016526 |
-| Post-ML CF (kg CO₂/hr) | 0.005142 | 0.008401 | 0.000000 |
-| Annual CO₂ saving (kg/yr) | 83.646 | 89.946 | 144.772 |
-| Saving at day 7 (kg CO₂/hr) | 0.006036 | 0.006491 | 0.010447 |
-| Saving at day 30 (kg CO₂/hr) | 0.009417 | 0.010127 | 0.016299 |
+| Profile | Dark (GB) | Mandatory Hold (GB) | Removable (GB) | Baseline (kg CO₂/yr) | After ML (kg CO₂/yr) | Saving (kg CO₂/yr) |
+|---|---|---|---|---|---|---|
+| Org-A Healthcare (HIPAA) | 12.00 | 4.20 | 7.80 | 128.69 | 45.04 | 83.65 |
+| Org-B Finance (SOX) | 15.25 | 6.86 | 8.39 | 163.54 | 73.59 | 89.95 |
+| Org-C Enterprise (none) | 13.50 | 0.00 | 13.50 | 144.77 | 0.00 | 144.77 |
+
+**Key finding:** Org-B (Finance) has the highest dark-data ratio (61%) and the largest baseline carbon penalty of the three profiles, but its *achievable* saving (89.95 kg/yr) is lower than Org-C's (144.77 kg/yr) because its 45% mandatory-hold fraction under SOX constrains how much dark data can actually be removed regardless of classification confidence. Org-C, with no mandated retention framework, can in principle eliminate its entire dark-data carbon penalty. This shows regulatory context is a first-order constraint on achievable carbon reduction, not a secondary detail — a single blanket reduction target is not appropriate across organisations.
+
+Deprovisioning-lag-adjusted savings (τ=7 days) for each profile:
+
+| Profile | Saved at day 7 (kg/hr) | Saved at day 30 (kg/hr) |
+|---|---|---|
+| Org-A Healthcare | 0.006036 | 0.009417 |
+| Org-B Finance | 0.006491 | 0.010127 |
+| Org-C Enterprise | 0.010447 | 0.016299 |
 
 **Notes:**
-- Mandatory hold fractions reflect legal/regulatory constraints (HIPAA 6-10 yr hold for Healthcare, SOX 7 yr for Financial Services, none for General Enterprise).
+- Mandatory hold fractions reflect legal/regulatory constraints (HIPAA 6–10 yr hold for Healthcare, SOX 7 yr for Financial Services, none for General Enterprise).
 - Post-ML CF for Org C is zero because no mandatory hold exists, so all dark data is removable.
 - Deprovisioning-lag-adjusted savings use the exponential model with τ=7 days from `power_model.py`; savings accrue gradually after deletion, reaching ~63% of theoretical maximum by day 7 and ~95% by day 30.
 - All values are indicative of relative savings between strategies and are not absolute carbon accounting.
