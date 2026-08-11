@@ -55,6 +55,13 @@ results/rot_high_conf.txt
 results/rot_uncertain.txt
 results/salvageable_files.txt
 
+# Real-corpus large detailed output (analogous to synthetic above)
+results/classification_results_real.json
+results/rot_high_conf_real.txt
+results/rot_uncertain_real.txt
+results/salvageable_files_real.txt
+results/rot_files_real.txt
+
 # Cleanup script (not versioned)
 scripts/cleanup.sh
 

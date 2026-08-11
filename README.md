@@ -307,7 +307,7 @@ Deprovisioning-lag-adjusted savings (τ=7 days) for each profile:
 
 1. **Proxy-based carbon model.** The CO₂ estimates are derived from a storage-energy proxy model and do not represent direct physical power measurements. The per-gigabyte energy coefficient (ε) and carbon intensity factor (C_carbon) are assumptions that may not reflect the specific hardware, facility, or grid mix of any particular deployment. Results should be interpreted as indicative of relative savings between strategies, not as absolute carbon accounting.
 
-2. **Synthetic corpus.** The corpus is generated from synthetic content (using the `Faker` library) and does not reflect the characteristics of any real organisation's data. File sizes, formats, access patterns, and duplication structures are generated from simplified distributions.
+2. **Synthetic corpus (primary pipeline).** The primary corpus is generated from synthetic content (using the `Faker` library) and does not reflect the characteristics of any real organisation's data. File sizes, formats, access patterns, and duplication structures are generated from simplified distributions. Section 13 describes a parallel validation on real Kaggle-sourced datasets (Enron emails, HDFS logs, retail/vehicle transaction records); that validation has its own limitations, notably source-provenance labelling (Section 13.3).
 
 3. **Single-run evaluation.** The reported results reflect a single experiment run with fixed random seeds (42 for corpus generation, 7 for classification). Different seeds would produce different file distributions and classification outcomes, though the general pattern is expected to hold.
 
@@ -331,28 +331,126 @@ dark-data-lab/
 ├── config/                     # (Empty) Container configuration directory
 ├── docs/                       # (Empty) Documentation directory
 ├── screenshots/                # (Empty) Dashboard screenshots directory
-├── results/                    # Experiment outputs (committed selectively)
-│   ├── classification_meta.json    # RQ2 CV metrics and confidence-tier counts
-│   ├── classification_results.json # Per-file classification predictions (gitignored)
-│   ├── rq3_summary.json            # RQ3 final comparison summary
-│   ├── rq3_timeline.csv            # Time-series of storage/CF measurements
-│   ├── rot_high_conf.txt           # High-confidence ROT filenames
-│   ├── rot_uncertain.txt           # Uncertain ROT filenames
-│   └── salvageable_files.txt       # Salvageable files predicted as non-dark
+├── results/                        # Experiment outputs (committed selectively)
+│   ├── classification_meta.json        # RQ2 CV metrics and confidence-tier counts (synthetic)
+│   ├── classification_results.json     # Per-file classification predictions (gitignored)
+│   ├── rq3_summary.json                # RQ3 final comparison summary (synthetic)
+│   ├── rq3_timeline.csv                # Time-series of storage/CF measurements (synthetic)
+│   ├── rot_high_conf.txt               # High-confidence ROT filenames (synthetic)
+│   ├── rot_uncertain.txt               # Uncertain ROT filenames (synthetic)
+│   ├── salvageable_files.txt           # Salvageable files predicted as non-dark (synthetic)
+│   ├── multi_org_simulation.json       # Multi-org dark-data carbon simulation
+│   ├── classification_meta_real.json   # RQ2 metrics (real corpus)
+│   ├── rq3_summary_real.json           # RQ3 comparison (real corpus)
+│   ├── rq3_timeline_real.csv           # RQ3 time-series (real corpus)
+│   ├── rot_high_conf_real.txt          # High-confidence ROT filenames (real)
+│   ├── rot_uncertain_real.txt          # Uncertain ROT filenames (real)
+│   ├── salvageable_files_real.txt      # Salvageable files (real)
+│   ├── corpus_scale_decision.json      # Real-corpus scaling rationale
+│   └── synthetic_vs_real_comparison.json  # Side-by-side comparison
 └── scripts/
-    ├── run_pipeline.sh           # Full orchestration script (Section 9)
-    ├── generate_data.py          # Synthesises white/grey/dark corpus (RQ1 data)
-    ├── km_classifier.py          # Random Forest + confidence tiers (RQ2)
-    ├── rq3_experiment.py         # Three-group lifecycle comparison (RQ3)
-    ├── results_analysis.py       # Consolidated results display
-    ├── dark_data_exporter.py     # Prometheus metrics exporter (CT201 → CT202)
-    ├── power_model.py            # Centralised carbon/power calculations (idle, replication, deprovisioning lag)
-    └── multi_org_simulation.py   # Multi-org dark-data carbon simulation (CT203)
+    ├── run_pipeline.sh               # Full orchestration script (Section 9)
+    ├── generate_data.py              # Synthesises white/grey/dark corpus (RQ1 data)
+    ├── km_classifier.py              # Random Forest + confidence tiers (RQ2)
+    ├── rq3_experiment.py             # Three-group lifecycle comparison (RQ3)
+    ├── results_analysis.py           # Consolidated results display
+    ├── dark_data_exporter.py         # Prometheus metrics exporter (CT201 → CT202)
+    ├── power_model.py                # Centralised carbon/power calculations (idle, replication, deprovisioning lag)
+    ├── multi_org_simulation.py       # Multi-org dark-data carbon simulation (CT203)
+    ├── build_real_corpus.py          # Assembles real corpus from Kaggle datasets
+    ├── km_classifier_real.py         # Classifier with train/val/test split (real)
+    ├── rq3_experiment_real.py        # RQ3 experiment on real corpus
+    └── compare_synthetic_vs_real.py  # Side-by-side comparison report
 ```
 
 ---
 
-## 13. Citation
+## 13. Real-Dataset Validation
+
+Alongside the primary synthetic pipeline (Sections 1–12), this repository includes a parallel pipeline that validates the methodology on **real, publicly-available datasets** sourced from Kaggle. The synthetic pipeline's results are **retained as a comparison baseline — not replaced**; both sets of results appear side-by-side below and in the accompanying paper.
+
+### 13.1 Real Datasets Used
+
+| Category | Dataset | Kaggle source | License | Role |
+|---|---|---|---|---|
+| Dark | Enron Email Dataset | `wcukierski/enron-email-dataset` | copyright-authors | Corporate email archive (~517K individual emails) |
+| Grey | LogHub HDFS logs | `omduggineni/loghub-hadoop-distributed-file-system-log-data` | unknown | Hadoop Distributed File System system logs |
+| White | Online Retail Transaction Records | `thedevastator/online-retail-transaction-records` | other | UCI-sourced retail transaction records |
+| White (fallback) | Vehicle Sales Data | `syedanwarafridi/vehicle-sales-data` | MIT | Independently-sourced vehicle auction records |
+
+The original white source (48 MB UCI retail) was the binding constraint on corpus size. One independent fallback white source (84 MB vehicle sales, distinct domain) was added per the scaling procedure. Even after this addition, white remained scarce relative to grey and dark.
+
+### 13.2 Corpus Scale and Ratio
+
+The real corpus totals **2.90 GB** at an actual ratio of **white 4.4% / grey 51.4% / dark 45.1%**. This is reported honestly and **differs from the synthetic 20/26/54 ratio**. The ratio was **not forced**: structured business records (white) are genuinely scarce among the selected real sources, and compressing grey/dark to fit a 20% white target would have discarded the majority of the real data. The scaling decision and source list are recorded in `results/corpus_scale_decision.json`.
+
+### 13.3 Source-Provenance Labelling (Important Limitation)
+
+File labels (white/grey/dark) are assigned by **which dataset a file originated from**, not by an independent dark-data audit. A file is "dark" because it came from the Enron archive, not because an auditor confirmed it was redundant/obsolete/trivial to a real organisation. This is a standard and necessary simplification for corpus-assembly from public datasets, but it means the classification task is inherently easier on real data than it would be on a true heterogeneous dark-data corpus where white, grey, and dark files coexist in the same directory with no provenance signal. The synthetic pipeline deliberately overlaps distributions to exercise the classifier more rigorously; the real pipeline tests it on naturally-separated sources.
+
+### 13.4 Methodological Differences from the Synthetic Pipeline
+
+| Aspect | Synthetic | Real |
+|---|---|---|
+| Corpus | 25 GB, 20/26/54 ratio | 2.90 GB, 4.4/51.4/45.1 ratio |
+| Labels | Directory-based (Faker) | Source-provenance-based |
+| Classifier eval | 5-fold CV only | 5-fold CV **+ held-out test set (15%)** |
+| Train/val/test split | None (CV on full set) | 70/15/15 stratified |
+| Timestamps | Fabricated (Faker date ranges) | **Real**: Enron `Date:` headers, retail `InvoiceDate`, vehicle `saledate`, HDFS log timestamps |
+| mtime source | Fabricated via `os.utime` | Real file modification times preserved from dataset content |
+
+The real pipeline upgrades the evaluation with a proper train/validation/test split and a held-out test set that is never seen during cross-validation or model selection. Because CT203 has only 512 MB RAM, the classifier caps training samples at 3,000 per class (539 white, 2,236 grey, 3,000 dark used) and applies confidence tiers to the full 517K-email dark set in batches. All other methodology (TF-IDF random-offset content read, age/size/extension metadata, RandomForest 200 trees/max_depth=12, confidence thresholds 0.80/0.60, extended power model) is identical to the synthetic pipeline.
+
+### 13.5 Real-Dataset Results
+
+**RQ2 — Classifier Performance**
+
+| Metric | Synthetic | Real |
+|---|---|---|
+| 5-fold CV accuracy | 94.23% | 100.00% |
+| 5-fold CV F1-macro | 93.93% | 100.00% |
+| Held-out test accuracy | N/A (CV-only) | 100.00% |
+| Held-out test F1-macro | N/A (CV-only) | 100.00% |
+
+*Interpretation:* Accuracy saturates on real data because the three sources (CSV business records, HDFS system logs, Enron emails) are naturally distinct in content, extension, and age. The synthetic corpus, with its deliberately overlapping Faker-generated distributions, is the more demanding classification test. Both are useful: synthetic stress-tests the classifier, real data confirms it separates genuinely different sources.
+
+**RQ2 — Confidence Tiers (dark set)**
+
+| Tier | Synthetic | Real |
+|---|---|---|
+| High-confidence ROT (≥80%) | 1,508 (67.9%) | 516,196 (99.8%) |
+| Uncertain ROT (60–80%) | 469 (21.1%) | 1,155 (0.2%) |
+| Salvageable (<60%) | 243 (10.9%) | 47 (0.0%) |
+
+**RQ3 — Lifecycle Policy Comparison**
+
+| Metric | Synthetic (A / C / B) | Real (A / C / B) |
+|---|---|---|
+| Baseline dark (GB) | 13.5021 / 13.5021 / 13.5021 | 1.3363 / 1.3363 / 1.3363 |
+| Storage freed (GB) | 10.336 / 10.399 / 13.385 | 1.311 / 1.311 / 1.311 |
+| Annual CO₂ saved (kg/yr) | 110.84 / 111.52 / 143.54 | 14.05 / 14.05 / 14.05 |
+| **B vs A improvement** | **+29.5%** | **+0.01%** |
+
+### 13.6 Key Finding
+
+**The value of ML-driven classification is strongly dependent on the age distribution of the dark corpus.** In the synthetic corpus, dark data spans a range of fabricated ages, so the 5-year time cutoff misses younger ROT files that the ML classifier catches (B vs A = +29.5%). In the real Enron corpus, the emails are uniformly ~25 years old, so the 5-year time cutoff alone removes 99.999% of them (517,396 of 517,401 files), leaving almost nothing for the ML classifier to add (B vs A = +0.01%). This is a central result for the paper: **a single blanket preference for ML-driven policies is not justified across all organisational contexts** — the age profile of the dark data determines how much incremental value classification provides over simple time-based deletion.
+
+### 13.7 Real-Pipeline Scripts and Outputs
+
+The real-dataset pipeline adds these files (the original synthetic files are untouched):
+
+- `scripts/build_real_corpus.py` — assembles the real corpus from Kaggle-sourced datasets
+- `scripts/km_classifier_real.py` — classifier with train/val/test split and held-out test
+- `scripts/rq3_experiment_real.py` — RQ3 experiment operating on the real corpus
+- `scripts/compare_synthetic_vs_real.py` — side-by-side comparison report
+- `results/corpus_scale_decision.json` — corpus scaling rationale and source list
+- `results/classification_meta_real.json` — RQ2 metrics (CV + test)
+- `results/rq3_summary_real.json` — RQ3 comparison
+- `results/synthetic_vs_real_comparison.json` — full side-by-side for the paper
+
+---
+
+## 14. Citation
 
 If you use this work or reference the methodology, please cite as:
 
