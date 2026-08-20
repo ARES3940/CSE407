@@ -1,7 +1,8 @@
 """
 multi_org_simulation.py — CSE407 Dark Data Lab
 Multi-organization dark data carbon simulation across
-Healthcare (HIPAA), Finance (SOX), and General Enterprise profiles.
+eight industry profiles (Healthcare, Finance, General Enterprise,
+Education, Government, Pharmaceutical, Telecommunications, Retail).
 Run on: CT203  |  Reads: /mnt/datastore  |  Writes: /mnt/datastore/results/
 """
 import os, json, sys
@@ -41,6 +42,76 @@ ORGS = {
         "white_ratio"               : 0.20,
         "dominant_types"            : ["logs", "backups", "mixed exports"],
         "mandatory_hold_gb_fraction": 0.00,
+    },
+    # FERPA mandates 5-year retention of education records; large
+    # volumes of lecture video and LMS data accumulate as dark data
+    # after course completion
+    "Org_D_Education": {
+        "industry"                  : "Education",
+        "retention_norm"            : "FERPA (5 yr student record hold)",
+        "total_storage_gb"          : 25.0,
+        "dark_ratio"                : 0.58,
+        "grey_ratio"                : 0.25,
+        "white_ratio"               : 0.17,
+        "dominant_types"            : ["student records", "lecture recordings", "LMS exports"],
+        "mandatory_hold_gb_fraction": 0.22,
+    },
+    # Government agencies have the highest mandatory-hold fraction
+    # due to NARA requirements and FOIA obligations — much of what
+    # looks like dark data cannot be deleted regardless of access
+    # patterns
+    "Org_E_Government": {
+        "industry"                  : "Government / Public Sector",
+        "retention_norm"            : "Federal Records Act / NARA (permanent or 7-30 yr)",
+        "total_storage_gb"          : 25.0,
+        "dark_ratio"                : 0.67,
+        "grey_ratio"                : 0.20,
+        "white_ratio"               : 0.13,
+        "dominant_types"            : ["policy documents", "correspondence logs", "audit trails"],
+        "mandatory_hold_gb_fraction": 0.58,
+    },
+    # FDA regulations require 15-year retention of clinical trial
+    # source data; legacy trial data is functionally dark but
+    # legally untouchable — the highest per-file retention period
+    # of any sector modelled
+    "Org_F_Pharmaceutical": {
+        "industry"                  : "Pharmaceutical / Life Sciences",
+        "retention_norm"            : "FDA 21 CFR Part 11 (15 yr clinical trial data)",
+        "total_storage_gb"          : 25.0,
+        "dark_ratio"                : 0.52,
+        "grey_ratio"                : 0.28,
+        "white_ratio"               : 0.20,
+        "dominant_types"            : ["clinical trial data", "lab instrument logs", "regulatory submissions"],
+        "mandatory_hold_gb_fraction": 0.42,
+    },
+    # Telcos generate the highest dark-data ratio of any sector
+    # modelled due to massive CDR and network-log volumes; mandatory
+    # hold is relatively low (18 months) compared to healthcare/
+    # pharma, meaning the removable fraction is actually large
+    # despite the high dark ratio
+    "Org_G_Telecommunications": {
+        "industry"                  : "Telecommunications",
+        "retention_norm"            : "CALEA / CDR retention (18 months mandatory)",
+        "total_storage_gb"          : 25.0,
+        "dark_ratio"                : 0.71,
+        "grey_ratio"                : 0.19,
+        "white_ratio"               : 0.10,
+        "dominant_types"            : ["call detail records", "network logs", "billing exports"],
+        "mandatory_hold_gb_fraction": 0.28,
+    },
+    # Retail has a relatively low dark ratio and very low mandatory
+    # hold (PCI-DSS requires only 1-year transactional retention),
+    # making it the sector with the highest PROPORTION of dark data
+    # that is freely removable — the best-case ML pruning scenario
+    "Org_H_Retail": {
+        "industry"                  : "Retail / E-Commerce",
+        "retention_norm"            : "PCI-DSS (1 yr transactional) + GDPR (where applicable)",
+        "total_storage_gb"          : 25.0,
+        "dark_ratio"                : 0.46,
+        "grey_ratio"                : 0.28,
+        "white_ratio"               : 0.26,
+        "dominant_types"            : ["transaction logs", "customer clickstreams", "inventory snapshots"],
+        "mandatory_hold_gb_fraction": 0.08,
     },
 }
 

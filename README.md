@@ -277,15 +277,25 @@ The orchestrating script executes eight stages in order:
 
 ### Multi-Organisation Simulation
 
-Applying the extended power model to three simulated organisation profiles at a fixed 25 GB total storage each:
+Applying the extended power model to eight simulated organisation profiles at a fixed 25 GB total storage each:
 
-| Profile | Dark (GB) | Mandatory Hold (GB) | Removable (GB) | Baseline (kg CO₂/yr) | After ML (kg CO₂/yr) | Saving (kg CO₂/yr) |
-|---|---|---|---|---|---|---|
-| Org-A Healthcare (HIPAA) | 12.00 | 4.20 | 7.80 | 128.69 | 45.04 | 83.65 |
-| Org-B Finance (SOX) | 15.25 | 6.86 | 8.39 | 163.54 | 73.59 | 89.95 |
-| Org-C Enterprise (none) | 13.50 | 0.00 | 13.50 | 144.77 | 0.00 | 144.77 |
+| Profile | Industry | Retention Norm | Dark (GB) | Mandatory (GB) | Removable (GB) | Baseline (kg CO2/yr) | Saving (kg CO2/yr) |
+|---|---|---|---|---|---|---|---|
+| Org-A Healthcare | Healthcare | HIPAA (6-10 yr legal hold) | 12.00 | 4.20 | 7.80 | 128.69 | 83.65 |
+| Org-B Finance | Financial Services | SOX (7 yr mandatory) | 15.25 | 6.86 | 8.39 | 163.54 | 89.95 |
+| Org-C Enterprise | General Enterprise | No mandated framework | 13.50 | 0.00 | 13.50 | 144.77 | 144.77 |
+| Org-D Education | Education | FERPA (5 yr student record hold) | 14.50 | 3.19 | 11.31 | 155.50 | 121.29 |
+| Org-E Government | Government / Public Sector | Federal Records Act / NARA (permanent or 7-30 yr) | 16.75 | 9.72 | 7.04 | 179.62 | 75.44 |
+| Org-F Pharmaceutical | Pharmaceutical / Life Sciences | FDA 21 CFR Part 11 (15 yr clinical trial data) | 13.00 | 5.46 | 7.54 | 139.41 | 80.86 |
+| Org-G Telecommunications | Telecommunications | CALEA / CDR retention (18 months mandatory) | 17.75 | 4.97 | 12.78 | 190.35 | 137.05 |
+| Org-H Retail | Retail / E-Commerce | PCI-DSS (1 yr transactional) + GDPR (where applicable) | 11.50 | 0.92 | 10.58 | 123.32 | 113.46 |
 
-**Key finding:** Org-B (Finance) has the highest dark-data ratio (61%) and the largest baseline carbon penalty of the three profiles, but its *achievable* saving (89.95 kg/yr) is lower than Org-C's (144.77 kg/yr) because its 45% mandatory-hold fraction under SOX constrains how much dark data can actually be removed regardless of classification confidence. Org-C, with no mandated retention framework, can in principle eliminate its entire dark-data carbon penalty. This shows regulatory context is a first-order constraint on achievable carbon reduction, not a secondary detail — a single blanket reduction target is not appropriate across organisations.
+**Key findings:**
+
+1. **Highest baseline penalty:** Org-G (Telecommunications) carries the largest baseline carbon penalty of all eight profiles (190.35 kg CO2/yr), driven by its 71% dark-data ratio — the highest of any sector modelled — from massive call-detail-record and network-log volumes.
+2. **Highest removable fraction:** Org-H (Retail) has the highest removable fraction among the regulated sectors (92% of its dark data), because PCI-DSS requires only 1-year transactional retention — making it the best-case scenario for ML-driven pruning. Only Org-C, with no mandated retention framework at all, is higher (100%).
+3. **Most constrained:** Org-E (Government) is the most constrained profile, with the lowest saving-to-baseline ratio (42%). Its 58% mandatory-hold fraction under NARA/Federal Records Act obligations means most of its dark data is legally untouchable regardless of classification confidence or access patterns.
+4. **Dark volume does not determine achievable saving:** Org-G (Telecommunications) has the highest dark ratio (71%) and the largest baseline penalty, yet its achievable saving (137.05 kg/yr) is lower than Org-C's (144.77 kg/yr). The mandatory-hold fraction mediates the relationship between dark volume and achievable reduction — reinforcing the paper's core multi-organisation finding that regulatory context is a first-order constraint, and a single blanket reduction target is not appropriate across organisations.
 
 Deprovisioning-lag-adjusted savings (τ=7 days) for each profile:
 
@@ -294,9 +304,14 @@ Deprovisioning-lag-adjusted savings (τ=7 days) for each profile:
 | Org-A Healthcare | 0.006036 | 0.009417 |
 | Org-B Finance | 0.006491 | 0.010127 |
 | Org-C Enterprise | 0.010447 | 0.016299 |
+| Org-D Education | 0.008752 | 0.013655 |
+| Org-E Government | 0.005444 | 0.008494 |
+| Org-F Pharmaceutical | 0.005835 | 0.009103 |
+| Org-G Telecommunications | 0.009890 | 0.015430 |
+| Org-H Retail | 0.008187 | 0.012774 |
 
 **Notes:**
-- Mandatory hold fractions reflect legal/regulatory constraints (HIPAA 6–10 yr hold for Healthcare, SOX 7 yr for Financial Services, none for General Enterprise).
+- Mandatory hold fractions reflect legal/regulatory constraints (HIPAA 6–10 yr hold for Healthcare, SOX 7 yr for Financial Services, FERPA 5 yr for Education, NARA 7–30 yr or permanent for Government, FDA 21 CFR Part 11 15 yr for Pharmaceutical, CALEA 18 months for Telecommunications, PCI-DSS 1 yr for Retail, none for General Enterprise).
 - Post-ML CF for Org C is zero because no mandatory hold exists, so all dark data is removable.
 - Deprovisioning-lag-adjusted savings use the exponential model with τ=7 days from `power_model.py`; savings accrue gradually after deletion, reaching ~63% of theoretical maximum by day 7 and ~95% by day 30.
 - All values are indicative of relative savings between strategies and are not absolute carbon accounting.
