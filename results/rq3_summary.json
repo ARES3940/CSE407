@@ -1,0 +1,40 @@
+{
+  "baseline_gb": 13.5021,
+  "constants": {
+    "PUE": 1.58,
+    "epsilon_kwh_per_gb": 0.00065,
+    "carbon_intensity_bd": 0.596
+  },
+  "group_a": {
+    "method": "time-based (5yr) dry-run",
+    "files_matched": 1294,
+    "storage_freed_gb": 10.336,
+    "cf_reduction": 0.01265313,
+    "annual_co2_saved": 110.8414
+  },
+  "group_c": {
+    "method": "time-based (5yr)+dedup no ML",
+    "time_deleted": 1294,
+    "time_freed_gb": 10.336,
+    "dedup_freed_gb": 0.0632,
+    "storage_freed_gb": 10.3992,
+    "cf_reduction": 0.01273049,
+    "annual_co2_saved": 111.5191
+  },
+  "group_b": {
+    "method": "dedup+ML-ROT+cold-migrate",
+    "rot_deleted": 533,
+    "rot_freed_gb": 1.6904,
+    "migrated_count": 341,
+    "migrated_gb": 1.2956,
+    "cold_archive_gb": 2.7554,
+    "storage_freed_gb": 13.3851,
+    "cf_reduction": 0.01638583,
+    "annual_co2_saved": 143.5398
+  },
+  "comparisons": {
+    "C_vs_A_pct": 0.61,
+    "B_vs_A_pct": 29.5,
+    "B_vs_C_pct": 28.71
+  }
+}
