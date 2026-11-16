@@ -270,6 +270,27 @@ The orchestrating script executes nine stages in order:
 
 > **Migration note.** Stages 3 and 4 (`fetch_datasets.py`, `build_corpus.py`) are the next implementation phases and are not yet present; the pipeline stops with an explicit message rather than silently producing an empty corpus. See Section 13.
 
+### Stage 3 — Dataset fetch
+
+```bash
+# From CT201
+python3 scripts/fetch_datasets.py --dry-run     # show what would be fetched
+python3 scripts/fetch_datasets.py --list        # list manifest sources
+python3 scripts/fetch_datasets.py                # fetch and verify everything
+```
+
+| Flag | Effect |
+|------|--------|
+| `--manifest PATH` | Use a different manifest (default `config/corpus_manifest.json`) |
+| `--staging-dir PATH` | Stage somewhere other than `/mnt/datastore/real-datasets` |
+| `--only ID [ID…]` | Fetch only the named source ids |
+| `--jobs N` | Concurrent downloads (default 4) |
+| `--force` | Re-download even when a verified copy is staged |
+| `--verify-only` | Verify staged archives without downloading anything |
+| `--dry-run` | Report what is staged and what is missing, then exit |
+
+The stage is **resumable** (partial downloads continue with an HTTP Range request), **idempotent** (a staged archive with a matching digest is skipped) and **verified**. LogHub archives carry publisher md5 digests on Zenodo and are always checked against them. Common Crawl publishes no per-archive digest, so those archives are pinned on first fetch (trust-on-first-use) and re-checked against the pin on every later run. Every digest, URL and byte count is recorded in `results/fetch_manifest.json`, along with the sha256 of the manifest itself.
+
 ### Individual Scripts
 
 | Script | Purpose | Container |
@@ -383,7 +404,7 @@ The project is mid-migration from a synthetic corpus to an authentic one. The ph
 | Phase | Scope | Status |
 |-------|-------|--------|
 | **0** | Remove the synthetic corpus generator and its results; merge the duplicated real/synthetic script pairs into one canonical script each; introduce `lab_config.py` as the single source of paths, thresholds and cutoffs; fix the cold-archive metric so it reports a run-scoped delta | **Complete** |
-| **1** | `config/corpus_manifest.json` + `scripts/fetch_datasets.py`: checksum-verified, resumable download of the source archives | Pending |
+| **1** | `config/corpus_manifest.json` + `scripts/fetch_datasets.py`: checksum-verified, resumable download of the source archives | **Complete** |
 | **2** | `scripts/build_corpus.py`: apply the liveness rule, extract captures, write the corpus, emit `corpus_actual.json` with the naive-ceiling pre-check | Pending |
 | **3** | Classifier ablations: metadata-only and content-only baselines, plus the within-dark ROT-vs-salvageable task that Group B actually consumes | Pending |
 | **4** | RQ3: run Group B from a pristine copy so policies are compared independently; per-run cold-archive scoping | Partially complete (run-scoped cold-archive metric landed in Phase 0) |

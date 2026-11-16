@@ -10,6 +10,8 @@ The project is mid-migration from a synthetic corpus to an authentic one. See RE
 
 - `scripts/run_pipeline.sh` — orchestrates the full experiment (9 stages)
 - `scripts/cleanup.sh` — resets the datastore, staged archives and cold archive
+- `config/corpus_manifest.json` — source provenance: URL, licence, checksum, segment selection
+- `scripts/fetch_datasets.py` — checksum-verified resumable download of the source archives
 - `scripts/lab_config.py` — **single source of truth** for paths, tier thresholds, policy cutoffs, hyperparameters
 - `scripts/power_model.py` — carbon/power calculations (idle, replication, deprovisioning lag)
 - `scripts/km_classifier.py` — RQ2: Random Forest + confidence tiering
@@ -18,7 +20,7 @@ The project is mid-migration from a synthetic corpus to an authentic one. See RE
 - `scripts/dark_data_exporter.py` — Prometheus metrics server (port 8000)
 - `scripts/multi_org_simulation.py` — eight-profile multi-org carbon simulation
 
-Still to be written (migration phases 1–2): `config/corpus_manifest.json`, `scripts/fetch_datasets.py`, `scripts/build_corpus.py`.
+Still to be written (migration phase 2): `scripts/build_corpus.py`.
 
 ## Key Constants
 
@@ -35,6 +37,14 @@ Defined in `scripts/power_model.py` and `scripts/lab_config.py` — read them th
 `results/` currently holds **no experimental results** — the synthetic-corpus results were removed in migration phase 0 and new figures land after the corpus is built and the pipeline re-run. The pipeline will produce `corpus_actual.json`, `classification_meta.json`, `rq3_summary.json`, `rq3_timeline.csv` and `multi_org_simulation.json`. Large files (`classification_results.json`, `rot_*.txt`) are gitignored.
 
 `results/multi_org_simulation.json` is corpus-independent and remains valid.
+
+`results/fetch_manifest.json` is produced by the fetch stage and records every archive's digest.
+
+## Integrity model
+
+- LogHub archives carry publisher md5 digests on Zenodo — always verified against them.
+- Common Crawl publishes no per-archive digest. Those archives are verified against a sha256 **pinned on first fetch** (trust-on-first-use) and stored as a `<archive>.sha256` sidecar. Re-running the fetch stage re-checks the pin; a changed archive fails and is re-downloaded.
+- `config/corpus_manifest.json` is the only place a source is declared. Add a source there, not in code.
 
 ## Environment Notes
 

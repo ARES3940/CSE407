@@ -39,14 +39,26 @@ Every source is described once, in the manifest:
 | Field | Meaning |
 |-------|---------|
 | `id` | Stable identifier used in filenames and logs |
-| `kind` | `commoncrawl` or `loghub` |
-| `collection` | Crawl index id (e.g. `CC-MAIN-2025-43`) or LogHub dataset name |
-| `url` | Direct download URL |
-| `license` | Licence string and citation obligation |
-| `checksum` | md5 or sha256 of the archive |
-| `bytes` | Expected archive size |
+| `kind` | `commoncrawl` or `zenodo` |
+| `collection` | Crawl index id (e.g. `CC-MAIN-2025-43`) for Common Crawl sources |
+| `segment_count`, `segment_selection` | How many WARC segments to take, and how to spread them across the crawl |
+| `paths_index` | URL of the crawl's `warc.paths.gz` listing every segment |
+| `url`, `bytes`, `checksum`, `checksum_kind` | Direct download URL, expected size and publisher digest for Zenodo sources |
+| `license`, `license_url`, `citation` | Provenance and attribution obligations |
+| `log_dataset`, `log_period` | Which LogHub dataset this is and the period its records cover |
 
-The fetch stage is **resumable** and **idempotent**: an archive already present with a matching checksum is skipped, a partial download is continued, and a checksum mismatch is a hard error rather than a warning. There is no Kaggle dependency and no third-party re-upload — every byte comes from the original publisher, so the original licence and provenance are preserved.
+The fetch stage is **resumable** and **idempotent**: an archive already present with a matching digest is skipped, a partial download is continued with an HTTP Range request, and a digest mismatch is a hard error that triggers a re-download rather than a warning. There is no Kaggle dependency and no third-party re-upload — every byte comes from the original publisher, so the original licence and provenance are preserved.
+
+### Integrity model
+
+- **LogHub (Zenodo)** publishes an md5 for every archive. These are always checked against the publisher's value.
+- **Common Crawl** publishes no per-archive digest. These archives are verified against a sha256 **pinned on first fetch** (trust-on-first-use), stored as a `<archive>.sha256` sidecar next to the file and re-checked on every later run. The pin is recorded in `results/fetch_manifest.json`.
+
+Common Crawl publishes its segment list per crawl as `warc.paths.gz`; the fetch stage downloads that index once, caches it, and selects a deterministic, evenly spread subset of segments so that a crawl contributes URL diversity rather than one contiguous shard.
+
+### Output
+
+`results/fetch_manifest.json` records the manifest's own sha256, the staging directory, and for every archive: source id, URL, byte count, expected and actual digest, verification method, and status (`downloaded`, `cached`, `digest-mismatch`, `failed`).
 
 ---
 
