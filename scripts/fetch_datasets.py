@@ -29,6 +29,7 @@ import hashlib
 import argparse
 import urllib.error
 import urllib.request
+import http.client
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -75,7 +76,8 @@ def http_get_retry(url, headers=None, timeout=60):
     for attempt in range(1, RETRIES + 1):
         try:
             return http_get(url, headers=headers, timeout=timeout)
-        except (urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
+        except (urllib.error.URLError, urllib.error.HTTPError, OSError,
+                http.client.HTTPException, EOFError) as e:
             last = e
             if attempt < RETRIES:
                 wait = BACKOFF * (2 ** (attempt - 1))
@@ -272,7 +274,8 @@ def download(target, staging_dir, force=False, dry_run=False):
             print(f"      {target['filename']}: status {status}, "
                   f"resumed at {have}, wrote {written} bytes", flush=True)
             break
-        except (urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
+        except (urllib.error.URLError, urllib.error.HTTPError, OSError,
+                http.client.HTTPException, EOFError) as e:
             last_error = e
             if attempt < RETRIES:
                 wait = BACKOFF * (2 ** (attempt - 1))

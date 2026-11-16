@@ -82,19 +82,22 @@ The corpus totals **20 GB** (lab range: 15–30 GB) and is assembled entirely fr
 
 ### 5.2 Tier assignment: archival liveness
 
-Labels are **not** assigned by source dataset. They are assigned by a single rule applied to the pooled corpus: **how often a URL was re-captured**.
+Labels are **not** assigned by source dataset and **not** by age band. They are assigned by a single rule combining an index lookup with the corpus's own vintage history:
 
 | Tier | Rule | Rationale |
 |------|------|-----------|
-| **White** | Captured in ≥ 3 crawls, including the most recent | The asset is still live and being refreshed |
-| **Grey** | Captured in ≥ 2 crawls with long gaps between captures | The asset is still alive but rarely revisited |
-| **Dark** | Captured exactly once and never re-crawled since | The asset was abandoned — the archival definition of dark data |
+| **White** | Captured in the newest crawl vintage | The asset is still live and being refreshed |
+| **Grey** | Not live today, but captured in a recent corpus vintage | Dormant — was active within the last few years, now not refreshed |
+| **Dark** | Not live today and last captured in an older vintage | Abandoned — the archival definition of dark data |
+
+The liveness lookup asks the Common Crawl CDX index whether each host was captured in the newest vintage. It is answered from the crawl's `cluster.idx`, one ~280 KB range read per host, at a paced 12 requests/second with a per-object concurrency cap of 2 — the Common Crawl index API itself is unusable at this scale (80% of requests fail with 504s at ~8s median latency). Hosts whose index block cannot be read are recorded as *unknown* and excluded, never assumed dead.
 
 This matters for the validity of the experiment. A label derived from *age alone* would be a near-deterministic function of a feature the classifier already receives, and a naive time-threshold policy would be automatically optimal. Liveness is correlated with age but is **not** determined by it, so:
 
-- a naive age policy is wrong in **both** directions — it keeps recently-abandoned assets and deletes old-but-still-live ones;
-- the classifier must combine content, age and size rather than learning a single shortcut;
-- the LogHub subset is deliberately format-divergent from the Common Crawl subset, so the experiment can measure how much the model leans on file format.
+- a live site contributes captures from every vintage it appeared in — old captures sit in the White tier and recent captures sit in the Dark tier, so the classifier cannot shortcut on the file timestamp;
+- a naive age policy is wrong in **both** directions — it keeps recently-abandoned assets and deletes old-but-still-live ones.
+
+**Measured on the built corpus**: an age-only policy removes **85.3%** of the dark tier, not 100% — so the ML policy has real work to do — while wrongly deleting **56.7%** of the White tier and **71.2%** of the Grey tier. The pre-check is written to `results/corpus_actual.json` by the builder, before RQ3 runs.
 
 ### 5.3 Natural duplication
 
@@ -297,6 +300,7 @@ The stage is **resumable** (partial downloads continue with an HTTP Range reques
 |--------|---------|-----------|
 | `scripts/fetch_datasets.py` | Download and verify source archives (Phase 1) | CT201 |
 | `scripts/build_corpus.py` | Build the authentic corpus from the manifest (Phase 2) | CT201 |
+| `scripts/crawl_index.py` | Common Crawl CDX index client used for the liveness probe | Shared |
 | `scripts/km_classifier.py` | RQ2 Random Forest classification | CT203 |
 | `scripts/rq3_experiment.py` | RQ3 lifecycle comparison | CT201 |
 | `scripts/results_analysis.py` | Consolidated results display | CT201 |
@@ -306,6 +310,27 @@ The stage is **resumable** (partial downloads continue with an HTTP Range reques
 | `scripts/multi_org_simulation.py` | Multi-org dark-data carbon simulation | CT203 |
 | `scripts/run_pipeline.sh [GB] [baseline] [post] [--fresh]` | Full orchestration | CT201 |
 | `scripts/cleanup.sh [--full]` | Reset the datastore and cold archive | Proxmox host |
+
+### Stage 4 — Corpus build
+
+```bash
+# From CT201
+python3 scripts/build_corpus.py 20          # build a 20 GB corpus
+python3 scripts/build_corpus.py 20 --max-probe-hosts 40000 --workers 24
+```
+
+| Flag | Effect |
+|------|--------|
+| `--manifest PATH` | Use a different manifest |
+| `--staging-dir PATH` | Read the staged archives from somewhere else |
+| `--max-probe-hosts N` | Upper bound on hosts probed (bounds the build time) |
+| `--workers N` | Concurrent index requests (default 24) |
+| `--seed N` | Selection seed (default 42) |
+| `--keep-work` | Keep the intermediate per-segment index files |
+
+The builder indexes the staged WARC segments, probes host liveness, assigns tiers, then extracts the selected pages with their real capture timestamps as file mtimes. It stops probing as soon as every tier budget is met, so a large corpus does not require probing every host. Results land in `results/corpus_actual.json` (composition, age histograms, naive-ceiling pre-check) and `results/corpus_files.csv` (the URL and capture time behind every corpus file).
+
+**Runtime characteristics.** The probe is bound by Common Crawl's index rate limit, not by CPU: roughly 12 hosts/second, so a 20 GB corpus needs on the order of 20,000–40,000 hosts probed. Probe results are cached in `results/liveness_cache.json` and flushed every 500 hosts, so an interrupted run resumes rather than restarting.
 
 ---
 
@@ -372,6 +397,8 @@ dark-data-lab/
 ├── screenshots/                # Dashboard screenshots
 ├── results/                    # Experiment outputs (committed selectively)
 │   ├── corpus_actual.json      # Achieved corpus composition (Phase 2)
+│   ├── corpus_files.csv        # URL, host and capture time behind every corpus file
+│   ├── liveness_cache.json     # Cached host-liveness probe results (resumable)
 │   ├── classification_meta.json
 │   ├── classification_results.json     # Per-file predictions (gitignored)
 │   ├── rot_high_conf.txt                # (gitignored)
@@ -405,7 +432,7 @@ The project is mid-migration from a synthetic corpus to an authentic one. The ph
 |-------|-------|--------|
 | **0** | Remove the synthetic corpus generator and its results; merge the duplicated real/synthetic script pairs into one canonical script each; introduce `lab_config.py` as the single source of paths, thresholds and cutoffs; fix the cold-archive metric so it reports a run-scoped delta | **Complete** |
 | **1** | `config/corpus_manifest.json` + `scripts/fetch_datasets.py`: checksum-verified, resumable download of the source archives | **Complete** |
-| **2** | `scripts/build_corpus.py`: apply the liveness rule, extract captures, write the corpus, emit `corpus_actual.json` with the naive-ceiling pre-check | Pending |
+| **2** | `scripts/build_corpus.py` + `scripts/crawl_index.py`: apply the liveness rule, extract captures, write the corpus with real timestamps, emit `corpus_actual.json` with the naive-ceiling pre-check | **Complete** |
 | **3** | Classifier ablations: metadata-only and content-only baselines, plus the within-dark ROT-vs-salvageable task that Group B actually consumes | Pending |
 | **4** | RQ3: run Group B from a pristine copy so policies are compared independently; per-run cold-archive scoping | Partially complete (run-scoped cold-archive metric landed in Phase 0) |
 | **5** | Clean re-run end to end from a blank slate; commit new results; parameterise the multi-org simulation to the authentic corpus size | Pending |

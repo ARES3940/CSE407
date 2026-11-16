@@ -3,7 +3,18 @@
   "updated": "2026-11-16",
   "corpus_target_gb": 20.0,
   "staging_dir": "/mnt/datastore/real-datasets",
-
+  "liveness": {
+    "probe_collections": [
+      "CC-MAIN-2026-43"
+    ],
+    "newest_collection": "CC-MAIN-2026-43",
+    "recent_collections": [
+      "CC-MAIN-2024-51",
+      "CC-MAIN-2022-49"
+    ],
+    "rule": "white = host captured in the newest crawl vintage (live today); grey = not live today but captured in a recent corpus vintage (dormant, was active within the last few years); dark = not live today and last captured in an older vintage (long abandoned)",
+    "note": "Only the newest vintage is probed, so the liveness probe costs one index request per host. The grey/dark split uses the corpus vintages themselves, which are known locally and cost nothing. Probes are answered from the Common Crawl CDX index via its cluster.idx, one ~280 KB range read per host, and cached in results/liveness_cache.json so a re-run is free."
+  },
   "notes": [
     "Single source of truth for the authentic corpus. fetch_datasets.py reads",
     "this file and downloads every source; build_corpus.py then assembles the",
@@ -19,7 +30,6 @@
     "treated as abandoned. That is a sampled view of crawl history, not the",
     "complete history of every URL."
   ],
-
   "sources": [
     {
       "id": "cc-2026-43",
@@ -141,7 +151,6 @@
       "license_url": "https://commoncrawl.org/terms-of-use",
       "citation": "Common Crawl Foundation, https://commoncrawl.org"
     },
-
     {
       "id": "loghub-hdfs-v1",
       "kind": "zenodo",

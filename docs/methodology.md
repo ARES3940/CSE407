@@ -70,19 +70,37 @@ Assemble the ~20 GB corpus at `/mnt/datastore/{white,grey,dark}` from the staged
 
 ### Tier assignment by archival liveness
 
-The Common Crawl CDX index records, for every capture, the URL, the capture timestamp and the crawl vintage. Across the selected vintages, the number of times a URL appears is a direct measure of whether the asset was still live.
+The Common Crawl CDX index records, for every capture, the URL, the capture timestamp and the crawl vintage. The build asks the index whether each host in the corpus was captured in the **newest** crawl vintage, and combines that answer with the corpus vintages the host itself appears in:
 
 | Tier | Rule |
 |------|------|
-| **White** | Captured in ≥ 3 crawls, including the most recent vintage |
-| **Grey** | Captured in ≥ 2 crawls with long gaps between captures |
-| **Dark** | Captured exactly once and never re-crawled |
+| **White** | Captured in the newest crawl vintage — the site is live today |
+| **Grey** | Not live today, but captured in a recent corpus vintage — dormant, was active within the last few years |
+| **Dark** | Not live today and last captured in an older vintage — abandoned |
 
 A LogHub subset (raw production system logs) is added to the dark tier so that the corpus is not format-homogeneous, which keeps the classifier honest and makes its reliance on file format measurable.
 
+**Why not age bands.** A label derived from age alone would be a near-deterministic function of a feature the classifier already receives, and a naive time-threshold policy would be automatically optimal. Liveness is correlated with age but is *not* determined by it, so a live site contributes captures from every vintage it appeared in: old captures sit in the White tier and recent captures sit in the Dark tier. The naive-ceiling pre-check quantifies the consequence — on the built corpus an age-only policy removes **85.3%** of the dark tier rather than 100%, leaving real work for the ML policy, and it wrongly deletes 56.7% of the White tier.
+
+### Answering the liveness probe
+
+The Common Crawl index API (`index.commoncrawl.org`) is unusable at this scale: measured on this project it returned 504s for 80% of requests with a median latency of ~8s, because it scans the whole crawl index server-side per query.
+
+The build instead reads each crawl's **`cluster.idx`**, which maps SURT prefix ranges to byte ranges inside the crawl's ~890 gzip members of CDX files. Looking a host up therefore costs **one HTTP range request of ~280 KB** instead of a full index scan.
+
+Three properties make this reliable:
+
+- **Pacing.** Requests are limited to 12/s across the pool; S3 throttles bursts with `SlowDown` (503) and `AccessDenied` (403), both of which are per-client and sticky for minutes.
+- **Per-object concurrency is capped at 2.** S3 rate-limits concurrent range requests *per object*, and several index blocks live in the same cdx file. Measured: 8 concurrent requests against one object produced 19 refusals in 24 attempts; 2 concurrent produced none.
+- **Unreadable blocks are never guessed.** If a block cannot be read after retries, the hosts in it are recorded as *unknown* and excluded from the corpus, rather than being assumed absent (which would silently mislabel live sites as abandoned).
+
+Probe results are cached per host in `results/liveness_cache.json` and flushed every 500 hosts, so an interrupted or throttled run resumes where it left off instead of repeating work.
+
 ### Timestamps
 
-Every written file receives the **real** timestamp of the record it came from — the Common Crawl capture time, or the LogHub record time. Nothing is back-dated artificially. This is what makes the age-based policies in RQ3 meaningful: the corpus carries the age distribution that the real sources actually have.
+Every written file receives the **real** timestamp of the record it came from — the Common Crawl capture time for web pages, and the log's own embedded timestamp for LogHub files. Nothing is back-dated artificially.
+
+LogHub files whose format has no recognised timestamp fall back to the archive member's mtime (the LogHub publication date), which is also real. `results/corpus_actual.json` reports how many chunks used that fallback.
 
 ### Determinism
 
@@ -91,6 +109,8 @@ Selection is seeded (`RANDOM_STATE = 42`), so the same manifest and the same sou
 ### Output
 
 `results/corpus_actual.json` records the achieved composition: per-tier file counts, byte sizes, and an age histogram. It also carries the **naive-ceiling pre-check** — the fraction of the dark tier that a perfect age-only policy would remove — which proves before RQ3 runs that the time-based baseline is not already optimal, and therefore that any Group B advantage is not an artefact of the corpus construction.
+
+`results/corpus_files.csv` maps every corpus file back to the URL, host, capture timestamp and size it came from.
 
 ---
 

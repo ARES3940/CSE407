@@ -12,6 +12,8 @@ The project is mid-migration from a synthetic corpus to an authentic one. See RE
 - `scripts/cleanup.sh` — resets the datastore, staged archives and cold archive
 - `config/corpus_manifest.json` — source provenance: URL, licence, checksum, segment selection
 - `scripts/fetch_datasets.py` — checksum-verified resumable download of the source archives
+- `scripts/build_corpus.py` — builds the corpus: index WARC segments, probe liveness, assign tiers, extract with real timestamps
+- `scripts/crawl_index.py` — Common Crawl CDX index client (cluster.idx + range reads) used by the liveness probe
 - `scripts/lab_config.py` — **single source of truth** for paths, tier thresholds, policy cutoffs, hyperparameters
 - `scripts/power_model.py` — carbon/power calculations (idle, replication, deprovisioning lag)
 - `scripts/km_classifier.py` — RQ2: Random Forest + confidence tiering
@@ -20,7 +22,7 @@ The project is mid-migration from a synthetic corpus to an authentic one. See RE
 - `scripts/dark_data_exporter.py` — Prometheus metrics server (port 8000)
 - `scripts/multi_org_simulation.py` — eight-profile multi-org carbon simulation
 
-Still to be written (migration phase 2): `scripts/build_corpus.py`.
+Phases 1 and 2 are complete. Phase 3 (classifier ablations) and phases 4-6 (RQ3 arm isolation, the clean re-run, results) remain.
 
 ## Key Constants
 
@@ -38,13 +40,15 @@ Defined in `scripts/power_model.py` and `scripts/lab_config.py` — read them th
 
 `results/multi_org_simulation.json` is corpus-independent and remains valid.
 
-`results/fetch_manifest.json` is produced by the fetch stage and records every archive's digest.
+`results/fetch_manifest.json` is produced by the fetch stage and records every archive's digest. `results/corpus_actual.json` and `results/corpus_files.csv` are produced by the corpus build.
 
 ## Integrity model
 
 - LogHub archives carry publisher md5 digests on Zenodo — always verified against them.
 - Common Crawl publishes no per-archive digest. Those archives are verified against a sha256 **pinned on first fetch** (trust-on-first-use) and stored as a `<archive>.sha256` sidecar. Re-running the fetch stage re-checks the pin; a changed archive fails and is re-downloaded.
 - `config/corpus_manifest.json` is the only place a source is declared. Add a source there, not in code.
+- The liveness probe is bound by Common Crawl's index rate limit: pace requests at 12/s, cap concurrency per index object at 2, and treat an unreadable block as *unknown* (exclude the host) rather than absent.
+- Tier assignment is in `config/corpus_manifest.json` under `liveness`: white = live in the newest vintage, grey = dormant but seen recently, dark = long abandoned. Do not assign tiers by age band — that would make the label a function of a feature the classifier already sees.
 
 ## Environment Notes
 

@@ -56,6 +56,11 @@ results/rot_uncertain.txt
 results/salvageable_files.txt
 results/rot_files.txt
 
+# Corpus build intermediates (regenerable; the liveness cache is large and
+# only exists to make the probe resumable)
+results/liveness_cache.json
+results/corpus_files.csv
+
 ## Core latex/pdflatex auxiliary files:
 *.aux
 *.lof
