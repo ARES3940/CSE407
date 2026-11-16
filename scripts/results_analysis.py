@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-import json, os, csv
+import json, os, csv, sys
 
-RESULTS = "/mnt/datastore/results"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from lab_config import RESULTS
+
 
 def load(name):
     p = f"{RESULTS}/{name}"
@@ -22,6 +25,9 @@ if km:
     print(f"  Dark files analysed      : {km['total_dark']}")
     print(f"\n  5-fold CV accuracy       : {km['cv_accuracy']:.4f}")
     print(f"  5-fold CV F1-macro       : {km['cv_f1_macro']:.4f}")
+    if "test_accuracy" in km:
+        print(f"  Held-out test accuracy   : {km['test_accuracy']:.4f}")
+        print(f"  Held-out test F1-macro   : {km['test_f1_macro']:.4f}")
     print(f"\n  Thresholds  high-ROT >= {km['thresh_high']:.0%}   uncertain >= {km['thresh_med']:.0%}")
     print(f"  High-confidence ROT      : {km['high_conf_rot']} files")
     print(f"  Uncertain ROT            : {km['uncertain_rot']} files")
@@ -48,7 +54,9 @@ if rq3:
           f"dedup {c['dedup_freed_gb']:.4f} GB")
     print(f"  Group B: ML-deleted {b['rot_deleted']} files ({b['rot_freed_gb']:.4f} GB)  "
           f"cold-migrated {b['migrated_count']} files ({b['migrated_gb']:.4f} GB)")
-    print(f"           cold archive total: {b['cold_archive_gb']:.4f} GB")
+    print(f"           cold archive this run: {b['cold_archive_gb']:.4f} GB")
+    if "cold_archive_total_gb" in b:
+        print(f"           cold archive on disk : {b['cold_archive_total_gb']:.4f} GB")
     annual = b["annual_co2_saved"]
     print(f"\n  Group B saves {annual:.4f} kg CO2/yr  ~= {annual/0.192:.1f} km passenger car")
 

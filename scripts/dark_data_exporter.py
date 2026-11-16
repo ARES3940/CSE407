@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 from prometheus_client import start_http_server, Gauge
 import os, time, subprocess, datetime, sys
-sys.path.insert(0, '/root')
-from power_model import cf_penalty, annual, PUE, EPSILON, CARBON, p_total
 
-BASE    = "/mnt/datastore"
-COLD    = "/mnt/cold-archive"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from lab_config import BASE, COLD
+from power_model import cf_penalty
 
 g_bytes     = Gauge('darkdata_storage_bytes',    'Storage bytes',         ['category'])
 g_count     = Gauge('darkdata_file_count',       'File count',            ['category'])

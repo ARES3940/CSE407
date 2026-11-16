@@ -6,10 +6,12 @@ Education, Government, Pharmaceutical, Telecommunications, Retail).
 Run on: CT203  |  Reads: /mnt/datastore  |  Writes: /mnt/datastore/results/
 """
 import os, json, sys
-sys.path.insert(0, '/root')
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from lab_config import RESULTS
 from power_model import cf_penalty, annual, cf_saved_with_lag
 
-RESULTS = "/mnt/datastore/results"
 os.makedirs(RESULTS, exist_ok=True)
 
 ORGS = {
