@@ -80,7 +80,7 @@ The Common Crawl CDX index records, for every capture, the URL, the capture time
 
 A LogHub subset (raw production system logs) is added to the dark tier so that the corpus is not format-homogeneous, which keeps the classifier honest and makes its reliance on file format measurable.
 
-**Why not age bands.** A label derived from age alone would be a near-deterministic function of a feature the classifier already receives, and a naive time-threshold policy would be automatically optimal. Liveness is correlated with age but is *not* determined by it, so a live site contributes captures from every vintage it appeared in: old captures sit in the White tier and recent captures sit in the Dark tier. The naive-ceiling pre-check quantifies the consequence — on the built corpus an age-only policy removes **85.3%** of the dark tier rather than 100%, leaving real work for the ML policy, and it wrongly deletes 56.7% of the White tier.
+**Why not age bands.** A label derived from age alone would be a near-deterministic function of a feature the classifier already receives, and a naive time-threshold policy would be automatically optimal. Liveness is correlated with age but is *not* determined by it, so a live site contributes captures from every vintage it appeared in: old captures sit in the White tier and recent captures sit in the Dark tier. The naive-ceiling pre-check quantifies the consequence — on the built corpus an age-only policy removes **79.4%** of the dark tier rather than 100%, leaving real work for the ML policy, and it wrongly deletes 68.6% of the White tier.
 
 ### Answering the liveness probe
 

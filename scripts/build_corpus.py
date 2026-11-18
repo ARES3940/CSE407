@@ -49,6 +49,7 @@ import zipfile
 import tarfile
 import argparse
 import datetime
+import subprocess
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -358,9 +359,9 @@ def extract_loghub(archives, out_dir, target_bytes, verbose=True):
                             scanned += 1
                         buf.append(line)
                         buf_bytes += len(line)
-                        if buf_bytes >= LOG_CHUNK_BYTES or \
-                                total_bytes >= target_bytes:
-                            ts = chunk_first_ts if chunk_first_ts is not None else mtime
+                        if buf_bytes >= LOG_CHUNK_BYTES:
+                            ts = (chunk_first_ts if chunk_first_ts is not None
+                                  else mtime)
                             if chunk_first_ts is None:
                                 fallback += 1
                             name = f"{arc['id']}_{idx:05d}.log"
@@ -368,13 +369,20 @@ def extract_loghub(archives, out_dir, target_bytes, verbose=True):
                             with open(dest, "w") as out:
                                 out.writelines(buf)
                             os.utime(dest, (ts, ts))
-                            rows.append((name, "", arc["log_dataset"], ts, buf_bytes))
+                            rows.append((name, "", arc["log_dataset"],
+                                         ts, buf_bytes))
                             written += 1
                             total_bytes += buf_bytes
                             idx += 1
                             buf, buf_bytes, chunk_first_ts = [], 0, None
+                            if total_bytes >= target_bytes:
+                                # Stop cleanly at the tier budget. Checking
+                                # this inside the per-line branch would emit
+                                # one file per line once the budget is hit.
+                                break
                     if buf and total_bytes < target_bytes:
-                        ts = chunk_first_ts if chunk_first_ts is not None else mtime
+                        ts = (chunk_first_ts if chunk_first_ts is not None
+                              else mtime)
                         if chunk_first_ts is None:
                             fallback += 1
                         name = f"{arc['id']}_{idx:05d}.log"
@@ -382,7 +390,8 @@ def extract_loghub(archives, out_dir, target_bytes, verbose=True):
                         with open(dest, "w") as out:
                             out.writelines(buf)
                         os.utime(dest, (ts, ts))
-                        rows.append((name, "", arc["log_dataset"], ts, buf_bytes))
+                        rows.append((name, "", arc["log_dataset"],
+                                     ts, buf_bytes))
                         written += 1
                         total_bytes += buf_bytes
         shutil.rmtree(work, ignore_errors=True)
@@ -500,7 +509,16 @@ def main():
     print()
 
     for d in (WHITE, GREY, DARK):
-        shutil.rmtree(d, ignore_errors=True)
+        # Renaming the old directory is O(1); deleting millions of files in
+        # the foreground can take longer than the rest of the build. The
+        # stale directory is removed by a detached process.
+        if os.path.isdir(d):
+            stale = f"{d}.old.{os.getpid()}"
+            shutil.rmtree(stale, ignore_errors=True)
+            os.rename(d, stale)
+            subprocess.Popen(["rm", "-rf", stale],
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
         os.makedirs(d, exist_ok=True)
 
     # ---- pass 1 ----------------------------------------------------------

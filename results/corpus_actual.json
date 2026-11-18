@@ -1,0 +1,103 @@
+{
+  "built_at": "2026-11-18T19:42:14.696131+00:00",
+  "manifest": "/root/dark-data-lab/config/corpus_manifest.json",
+  "manifest_sha256": "bee99bb984dff7bde9ed9129c90b9990a5dda305e59b9740527a62e5cbd3460c",
+  "target_gb": 20.0,
+  "achieved_gb": 18.205,
+  "segments_used": 16,
+  "loghub_archives": 14,
+  "hosts": {
+    "indexed": 369764,
+    "probed": 30000,
+    "tier_counts": {
+      "grey": 2715,
+      "dark": 4618,
+      "white": 2667
+    }
+  },
+  "liveness": {
+    "probe_collections": [
+      "CC-MAIN-2026-43"
+    ],
+    "newest_collection": "CC-MAIN-2026-43",
+    "recent_collections": [
+      "CC-MAIN-2022-49",
+      "CC-MAIN-2024-51"
+    ],
+    "rule": "white = host captured in the newest crawl vintage (live today); grey = not live today but captured in a recent corpus vintage (dormant, was active within the last few years); dark = not live today and last captured in an older vintage (long abandoned)",
+    "probe_failures": 0
+  },
+  "tiers": {
+    "white": {
+      "files": 31345,
+      "bytes": 4831953613
+    },
+    "grey": {
+      "files": 29830,
+      "bytes": 5798483341
+    },
+    "dark": {
+      "files": 51391,
+      "bytes": 8916660181
+    }
+  },
+  "tier_detail": {
+    "white": {
+      "files": 31345,
+      "bytes": 4831953613,
+      "year_histogram": {
+        "2013": 11600,
+        "2014": 9603,
+        "2016": 5624,
+        "2018": 1370,
+        "2020": 943,
+        "2022": 652,
+        "2024": 826,
+        "2026": 727
+      },
+      "oldest_year": 2013,
+      "newest_year": 2026,
+      "age_only_policy_removes_pct": 68.59
+    },
+    "grey": {
+      "files": 29830,
+      "bytes": 5798483341,
+      "year_histogram": {
+        "2013": 9598,
+        "2014": 9015,
+        "2016": 5204,
+        "2018": 1681,
+        "2020": 642,
+        "2022": 1887,
+        "2024": 1571,
+        "2026": 232
+      },
+      "oldest_year": 2013,
+      "newest_year": 2026,
+      "age_only_policy_removes_pct": 58.52
+    },
+    "dark": {
+      "files": 51391,
+      "bytes": 8916660181,
+      "year_histogram": {
+        "2005": 50,
+        "2008": 50,
+        "2013": 23238,
+        "2014": 20011,
+        "2016": 6235,
+        "2018": 1022,
+        "2020": 302,
+        "2026": 483
+      },
+      "oldest_year": 2005,
+      "newest_year": 2026,
+      "age_only_policy_removes_pct": 79.41
+    }
+  },
+  "naive_ceiling": {
+    "cutoff_years": 5,
+    "dark_age_only_policy_removes_pct": 79.41,
+    "note": "Fraction of the dark tier that a perfect age-only policy would remove. Near 100% means the time-based baseline is already optimal and RQ3 is uninformative."
+  },
+  "loghub_chunks_without_timestamp": 417
+}

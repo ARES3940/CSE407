@@ -97,7 +97,7 @@ This matters for the validity of the experiment. A label derived from *age alone
 - a live site contributes captures from every vintage it appeared in — old captures sit in the White tier and recent captures sit in the Dark tier, so the classifier cannot shortcut on the file timestamp;
 - a naive age policy is wrong in **both** directions — it keeps recently-abandoned assets and deletes old-but-still-live ones.
 
-**Measured on the built corpus**: an age-only policy removes **85.3%** of the dark tier, not 100% — so the ML policy has real work to do — while wrongly deleting **56.7%** of the White tier and **71.2%** of the Grey tier. The pre-check is written to `results/corpus_actual.json` by the builder, before RQ3 runs.
+**Measured on the built corpus**: an age-only policy removes **79.4%** of the dark tier, not 100% — so the ML policy has real work to do — while wrongly deleting **68.6%** of the White tier and **58.5%** of the Grey tier. The pre-check is written to `results/corpus_actual.json` by the builder, before RQ3 runs.
 
 ### 5.3 Natural duplication
 
@@ -336,7 +336,18 @@ The builder indexes the staged WARC segments, probes host liveness, assigns tier
 
 ## 10. Results
 
-**Status: pending.** The previous synthetic-corpus results were removed as part of the migration to an authentic corpus, and the repository currently contains no experimental results. New figures will be committed after the corpus fetch and build stages land and the pipeline is re-run end to end from a clean slate.
+**Corpus build complete. RQ2/RQ3 figures pending.** The synthetic-corpus results were removed in phase 0. The authentic corpus has now been built from the staged sources, and `results/corpus_actual.json` plus `results/fetch_manifest.json` are committed below. The classifier and lifecycle experiment have not yet been re-run against it, so there are no classification or CO₂ figures to report until that re-run happens.
+
+### Built corpus (phase 2)
+
+| Tier | Files | Bytes | Capture years | Removed by an age-only policy |
+|------|-------|-------|---------------|-------------------------------|
+| **White** | 31,345 | 4.83 GB | 2013–2026 | 68.59% |
+| **Grey** | 29,830 | 5.80 GB | 2013–2026 | 58.52% |
+| **Dark** | 51,391 | 8.92 GB | 2005–2026 | 79.41% |
+| **Total** | **112,566** | **18.205 GB** | — | — |
+
+The naive ceiling of **79.41%** is the key validity check: a perfect time-threshold policy would remove 79% of the dark tier, leaving 21% for the ML policy to find, and it would wrongly delete 69% of the White tier and 59% of the Grey tier. The time-based baseline is therefore *not* already optimal, which is the precondition for a meaningful RQ3 comparison.
 
 The result artefacts the pipeline produces are:
 

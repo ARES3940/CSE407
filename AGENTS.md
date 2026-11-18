@@ -40,6 +40,8 @@ Defined in `scripts/power_model.py` and `scripts/lab_config.py` — read them th
 
 `results/multi_org_simulation.json` is corpus-independent and remains valid.
 
+The authentic corpus was built successfully: 18.205 GB across 112,566 files (White 31,345 / Grey 29,830 / Dark 51,391), with real capture timestamps spanning 2005-2026. The naive-ceiling pre-check reports that an age-only policy removes 79.41% of the dark tier — not 100% — so the RQ3 comparison is not degenerate.
+
 `results/fetch_manifest.json` is produced by the fetch stage and records every archive's digest. `results/corpus_actual.json` and `results/corpus_files.csv` are produced by the corpus build.
 
 ## Integrity model
