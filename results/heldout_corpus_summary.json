@@ -1,0 +1,99 @@
+{
+  "repro_metadata": {
+    "git_commit": "unknown",
+    "timestamp_utc": "2026-12-23T14:36:57.067466+00:00",
+    "config_hash": "f7aee97babaff2d6e30e00ad0cb6168af1ca590852e6346830df25ae0188a184",
+    "model_artifact_sha256": "7184da4efaee6e372be942518abeac74f0055213e48c57bad66bc9139d3e2084",
+    "seeds": [
+      7,
+      19,
+      42,
+      73,
+      101,
+      137
+    ]
+  },
+  "datastore_dir": "/mnt/datastore",
+  "manifest_path": "/mnt/datastore/manifest.parquet",
+  "dry_run_small_gb": 1.0,
+  "total_bytes": 613858142,
+  "total_gb_decimal": 0.613858,
+  "pdf_fetched_ok": 399,
+  "pdf_meta_fallbacks": 0,
+  "t_split_per_source": {
+    "arxiv": 1532973417.2,
+    "enron": 987581460.0,
+    "zanbil": 1548135753.8
+  },
+  "audit": {
+    "total_rows": 9001,
+    "class_counts": {
+      "white": 2358,
+      "grey": 2742,
+      "dark": 3901
+    },
+    "extensions_by_class": {
+      "white": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ],
+      "grey": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ],
+      "dark": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ]
+    },
+    "overlapping_extensions_all_classes": [
+      ".csv",
+      ".eml",
+      ".json",
+      ".log",
+      ".pdf",
+      ".tex",
+      ".txt"
+    ],
+    "timestamp_ranges_by_class": {
+      "white": {
+        "min_created_ts": 987581460.0,
+        "max_created_ts": 1795018412.0
+      },
+      "grey": {
+        "min_created_ts": 987584940.0,
+        "max_created_ts": 1725272739.0
+      },
+      "dark": {
+        "min_created_ts": 987586440.0,
+        "max_created_ts": 1599127446.0
+      }
+    },
+    "has_global_timestamp_overlap": true,
+    "duplicate_rows": 1397,
+    "superseded_rows": 1527,
+    "dark_subtypes": {
+      "none": 5100,
+      "rot_duplicate": 202,
+      "rot_deleted": 1129,
+      "rot_obsolete": 876,
+      "cold_salvageable": 167,
+      "rot_superseded": 1527
+    }
+  }
+}

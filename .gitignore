@@ -1,17 +1,26 @@
-# Generated synthetic corpus
+# Generated corpora, caches, and binaries
 data/
 corpus/
 white/
 grey/
 dark/
 synthetic_data/
+raw_datasets/
+/mnt/datastore/
+/mnt/cold-archive/
 
-# Large generated experiment files
+# Large generated experiment files and model binaries
 *.bin
 *.img
 *.iso
 *.qcow2
 *.raw
+*.parquet
+*.pkl
+*.joblib
+*.onnx
+*.zip
+*.tar.gz
 
 # Runtime logs
 *.log
@@ -22,6 +31,8 @@ logs/
 __pycache__/
 *.py[cod]
 *.pyo
+*.egg-info/
+.pytest_cache/
 .venv/
 venv/
 env/
@@ -48,13 +59,22 @@ vzdump-*
 *.key
 *.pem
 secrets/
+.kaggle/
+kaggle.json
+access_token
 
 # Large detailed output
 results/classification_results.json
+results/classification_results.parquet
 results/rot_high_conf.txt
 results/rot_uncertain.txt
 results/salvageable_files.txt
 results/rot_files.txt
+
+# Track lightweight provenance & publication artifacts
+!models/artifact_meta.json
+!results/tables/*.tex
+!results/figures/*.pdf
 
 # Corpus build intermediates (regenerable; the liveness cache is large and
 # only exists to make the probe resumable)
@@ -84,8 +104,7 @@ results/corpus_files.csv
 # *.eps
 # *.pdf
 
-## Generated if empty string is given at "Please type another file name for output:"
-.pdf
+# Removed accidental bare '.pdf' ignore so publication vector figures can be tracked.
 
 ## Bibliography auxiliary files (bibtex/biblatex/biber):
 *.bbl

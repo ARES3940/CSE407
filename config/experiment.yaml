@@ -1,0 +1,234 @@
+# Single source of truth for Dark Data Laboratory (Publication Refactor v2).
+# Zero hardcoded IPs, paths, seeds, thresholds, or carbon constants in code.
+
+project:
+  name: dark-data-lab
+  version: "2.0.0"
+  course: CSE407
+
+proxmox:
+  storage_pool: local-lvm
+  bridge: vmbr0
+  gateway: 192.168.0.1
+  nameserver: "1.1.1.1 8.8.8.8"
+  template: "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+  snapshot_name: pre_rq3_clean
+  # Production VMIDs that lab scripts must NEVER snapshot, rollback, or modify.
+  forbidden_vmids: [201]
+  containers:
+    storage:
+      vmid: 211
+      hostname: ddl-storage
+      ip: 192.168.0.211
+      memory_mb: 1536
+      swap_mb: 512
+      cores: 2
+      disk_gb: 60
+      exporter_port: 8000
+    monitor:
+      vmid: 212
+      hostname: ddl-monitor
+      ip: 192.168.0.212
+      memory_mb: 1024
+      swap_mb: 512
+      cores: 1
+      disk_gb: 16
+      prometheus_port: 9090
+    infer:
+      vmid: 213
+      hostname: ddl-infer
+      ip: 192.168.0.213
+      memory_mb: 3072
+      swap_mb: 1024
+      cores: 2
+      disk_gb: 20
+    cold:
+      vmid: 214
+      hostname: ddl-cold
+      ip: 192.168.0.214
+      memory_mb: 512
+      swap_mb: 256
+      cores: 1
+      disk_gb: 40
+
+paths:
+  datastore_dir: /mnt/datastore
+  cold_archive_dir: /mnt/cold-archive
+  raw_cache_dir: data/raw-datasets
+  scratch_dir: data/scratch
+  results_dir: results
+  tables_dir: results/tables
+  figures_dir: results/figures
+  models_dir: models
+  artifact_meta_path: models/artifact_meta.json
+
+kaggle:
+  username: ahmedtashin
+  kernel_slug: ahmedtashin/dark-data-lab-train-v2
+  kernel_dir: kaggle
+  src_dataset_slug: ahmedtashin/dark-data-lab-src-v2
+  arxiv_gcs_base: "https://storage.googleapis.com/arxiv-dataset/arxiv/arxiv/pdf"
+  train_limits:
+    max_enron_records: 9000
+    max_zanbil_lines: 2500000
+    max_zanbil_segments: 9000
+    max_arxiv_papers: 6000
+    max_train_arxiv_pdfs: 600
+    max_test_arxiv_pdfs_full: 8000
+    pdf_fetch_workers: 8
+    pdf_timeout_sec: 15
+    codecarbon_country_iso: "USA"
+  datasets:
+    enron: wcukierski/enron-email-dataset
+    zanbil: eliasdabbas/web-server-access-logs
+    arxiv: Cornell-University/arxiv
+    backblaze_optional: aryanringshiaum/backblaze-hard-drive-test-data
+
+corpus:
+  target_corpus_gb: 25.0
+  quick_corpus_gb: 1.0
+  min_free_headroom_gb: 2.5
+  t_split_quantile: 0.70
+  t_split_iso: "2020-01-01T00:00:00Z"
+  zanbil_history_fraction: 0.70
+  source_weights:
+    enron: 0.15
+    zanbil: 0.25
+    arxiv: 0.60
+  extension_codes:
+    ".csv": 0
+    ".json": 1
+    ".log": 2
+    ".txt": 3
+    ".eml": 4
+    ".pdf": 5
+    ".tex": 6
+    ".html": 7
+    ".gz": 8
+  unknown_extension_code: 9
+
+experiment:
+  # Six paired seeds so two-sided Wilcoxon signed-rank test can reach p < 0.05
+  # (minimum attainable two-sided p = 2 / 2^6 = 0.03125).
+  seeds: [7, 19, 42, 73, 101, 137]
+  n_chronological_folds: 5
+  read_window_bytes: 4096
+  tfidf_max_features: 3000
+  tfidf_ngram_range: [1, 2]
+  tfidf_min_df: 3
+  per_class_cap: 3000
+  batch_size: 5000
+  thresholds: [0.50, 0.60, 0.70, 0.80, 0.90, 0.95]
+  chosen_theta_high: 0.80
+  chosen_theta_mid: 0.60
+  ttl_delete_years: 5
+  ttl_cold_years: 3
+  wilcoxon_alpha: 0.05
+
+energy:
+  rapl_path: /sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj
+  rapl_max_range_path: /sys/class/powercap/intel-rapl/intel-rapl:0/max_energy_range_uj
+  cpu_tdp_watts_per_core: 15.0
+  sample_interval_sec: 1.0
+
+# Datasheet-calibrated storage power model in SI decimal units:
+#   1 TB = 1000 GB, 1 W/TB = 1e-6 kWh/GB/hr.
+# Reference calibration: enterprise NVMe SSD array (hot) & Seagate Exos 16 TB
+# HDD array + 4U JBOD enclosure idle allocation (warm/dark/cold).
+power_model:
+  pue: 1.58
+  carbon_intensity_kg_per_kwh: 0.596
+  backup_overhead_fraction: 0.08
+  # Amortized over 5-year drive lifecycle, scaled by replication factor.
+  embodied_co2_kg_per_tb_yr: 2.2
+  deprov_tau_days: 7.0
+  tiers:
+    white:
+      w_per_tb: 2.5
+      idle_w_per_tb: 0.5
+      replication: 3
+    grey:
+      w_per_tb: 1.2
+      idle_w_per_tb: 0.3
+      replication: 2
+    dark:
+      w_per_tb: 1.2
+      idle_w_per_tb: 0.3
+      replication: 2
+    cold:
+      w_per_tb: 0.3
+      idle_w_per_tb: 0.15
+      replication: 1
+  enterprise_scales_tb: [0.025, 10.0, 100.0, 1000.0]
+  grid_sensitivity_kg_per_kwh:
+    Norway: 0.02
+    EU_Avg: 0.25
+    US_Avg: 0.38
+    Bangladesh: 0.596
+  pue_sensitivity: [1.15, 1.35, 1.58]
+
+organizations:
+  Org_A_Healthcare:
+    industry: Healthcare
+    retention_norm: "HIPAA (6-10 yr legal hold)"
+    dark_ratio: 0.48
+    grey_ratio: 0.30
+    white_ratio: 0.22
+    mandatory_hold_fraction: 0.35
+    dominant_types: ["PDF", "structured records", "imaging metadata"]
+  Org_B_Finance:
+    industry: Financial Services
+    retention_norm: "SOX (7 yr mandatory)"
+    dark_ratio: 0.61
+    grey_ratio: 0.24
+    white_ratio: 0.15
+    mandatory_hold_fraction: 0.45
+    dominant_types: ["CSV", "transaction logs", "audit trails"]
+  Org_C_Enterprise:
+    industry: General Enterprise
+    retention_norm: "No mandated framework"
+    dark_ratio: 0.54
+    grey_ratio: 0.26
+    white_ratio: 0.20
+    mandatory_hold_fraction: 0.00
+    dominant_types: ["logs", "backups", "mixed exports"]
+  Org_D_Education:
+    industry: Education
+    retention_norm: "FERPA (5 yr student record hold)"
+    dark_ratio: 0.58
+    grey_ratio: 0.25
+    white_ratio: 0.17
+    mandatory_hold_fraction: 0.22
+    dominant_types: ["student records", "lecture recordings", "LMS exports"]
+  Org_E_Government:
+    industry: "Government / Public Sector"
+    retention_norm: "Federal Records Act / NARA (permanent or 7-30 yr)"
+    dark_ratio: 0.67
+    grey_ratio: 0.20
+    white_ratio: 0.13
+    mandatory_hold_fraction: 0.58
+    dominant_types: ["policy documents", "correspondence logs", "audit trails"]
+  Org_F_Pharmaceutical:
+    industry: "Pharmaceutical / Life Sciences"
+    retention_norm: "FDA 21 CFR Part 11 (15 yr clinical trial data)"
+    dark_ratio: 0.52
+    grey_ratio: 0.28
+    white_ratio: 0.20
+    mandatory_hold_fraction: 0.42
+    dominant_types: ["clinical trial data", "lab instrument logs", "regulatory submissions"]
+  Org_G_Telecommunications:
+    industry: Telecommunications
+    retention_norm: "CALEA / CDR retention (18 months mandatory)"
+    dark_ratio: 0.71
+    grey_ratio: 0.19
+    white_ratio: 0.10
+    mandatory_hold_fraction: 0.28
+    dominant_types: ["call detail records", "network logs", "billing exports"]
+  Org_H_Retail:
+    industry: "Retail / E-Commerce"
+    retention_norm: "PCI-DSS (1 yr transactional) + GDPR (where applicable)"
+    dark_ratio: 0.46
+    grey_ratio: 0.28
+    white_ratio: 0.26
+    mandatory_hold_fraction: 0.08
+    dominant_types: ["transaction logs", "customer clickstreams", "inventory snapshots"]

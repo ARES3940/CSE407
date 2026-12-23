@@ -1,0 +1,66 @@
+{
+  "schema_version": 2,
+  "artifact_format": "onnx",
+  "artifact_filename": "model.onnx",
+  "model_artifact_sha256": "7184da4efaee6e372be942518abeac74f0055213e48c57bad66bc9139d3e2084",
+  "vectorizer_filename": null,
+  "vectorizer_sha256": null,
+  "scaler_filename": null,
+  "scaler_sha256": null,
+  "onnx_max_proba_diff": 7.152557373046875e-07,
+  "format_details": {
+    "onnx_file": "model.onnx"
+  },
+  "best_ablation": "metadata_only",
+  "best_model": "random_forest",
+  "n_features": 5,
+  "n_train_rows": 9000,
+  "t_split_per_source": {
+    "arxiv": 1532973417.2,
+    "enron": 987581460.0,
+    "zanbil": 1548135753.8
+  },
+  "ref_ts_per_source": {
+    "arxiv": 1795018412.0,
+    "enron": 1016734282.0,
+    "zanbil": 1548174971.0
+  },
+  "chosen_theta_high": 0.8,
+  "chosen_theta_mid": 0.6,
+  "codecarbon": {
+    "enabled": true,
+    "emissions_kg_co2": 0.000613691249309586,
+    "energy_kwh": 0.004096190423905926,
+    "duration_s": 471.7496670160001,
+    "region": "brussels capital",
+    "country_iso_code": "BEL",
+    "measurement_mode": "codecarbon_tracker"
+  },
+  "library_versions": {
+    "python": "3.13.18",
+    "numpy": "2.1.3",
+    "pandas": "2.3.3",
+    "scipy": "1.16.3",
+    "sklearn": "1.6.1",
+    "lightgbm": "4.6.0",
+    "onnxruntime": "1.32.0",
+    "pypdf": "7.1.0",
+    "pyarrow": "23.0.1",
+    "shap": "0.54.1",
+    "codecarbon": "3.3.3"
+  },
+  "repro_metadata": {
+    "git_commit": "unknown",
+    "timestamp_utc": "2026-12-23T13:50:14.970454+00:00",
+    "config_hash": "f7aee97babaff2d6e30e00ad0cb6168af1ca590852e6346830df25ae0188a184",
+    "model_artifact_sha256": "7184da4efaee6e372be942518abeac74f0055213e48c57bad66bc9139d3e2084",
+    "seeds": [
+      7,
+      19,
+      42,
+      73,
+      101,
+      137
+    ]
+  }
+}

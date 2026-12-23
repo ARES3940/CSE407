@@ -1,0 +1,19 @@
+{
+  "id": "ahmedtashin/dark-data-lab-train-v2",
+  "title": "Dark Data Lab Train v2",
+  "code_file": "train_kaggle.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "wcukierski/enron-email-dataset",
+    "eliasdabbas/web-server-access-logs",
+    "Cornell-University/arxiv",
+    "ahmedtashin/dark-data-lab-src-v2"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}

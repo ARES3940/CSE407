@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: dark-data-lab-storage
+    static_configs:
+      - targets:
+          - "192.168.0.211:8000"
+        labels:
+          role: storage
+          container: ddl-storage
+          vmid: "211"

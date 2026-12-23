@@ -1,143 +1,210 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+# Proxmox snapshot-isolated RQ3 orchestrator for CT211-CT214 (reads config/experiment.yaml).
+# Hard guardrail: refuses to touch any VMID in proxmox.forbidden_vmids (e.g., CT201 banfn-web).
+set -euo pipefail
 
-CT_STORAGE=201
-CT_MONITOR=202
-CT_ML=203
-CT_COLD=204
+CONFIG_PATH="config/experiment.yaml"
+MODE="quick"
+SAMPLE_FRACTION="0.80"
 
-CORPUS_GB=${1:-20}
-BASELINE_MIN=${2:-5}
-POSTCHANGE_MIN=${3:-15}
-INTERVAL_SEC=30
-
-FRESH=false
-for arg in "$@"; do
-    if [ "$arg" = "--fresh" ]; then FRESH=true; fi
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --config) CONFIG_PATH="$2"; shift 2 ;;
+    --mode) MODE="$2"; shift 2 ;;
+    --sample-fraction) SAMPLE_FRACTION="$2"; shift 2 ;;
+    *) echo "Unknown argument: $1" >&2; exit 2 ;;
+  esac
 done
 
-echo "=========================================================="
-echo "  CSE407 Dark Data Lab — full pipeline"
-echo "  Corpus: ${CORPUS_GB} GB | Baseline: ${BASELINE_MIN} min"
-echo "  Post-change: ${POSTCHANGE_MIN} min | Sample every ${INTERVAL_SEC}s"
-echo "  Started: $(date)"
-echo "=========================================================="
+PY=".venv/bin/python"
+[[ -x "$PY" ]] || PY="python3"
+CLEAN_ENV="env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TMPDIR=/tmp LC_ALL=C"
 
-echo ""
-echo "[1/9] Checking containers..."
-for ct in $CT_STORAGE $CT_MONITOR $CT_ML $CT_COLD; do
-    status=$(pct status $ct 2>/dev/null | awk '{print $2}')
-    if [ "$status" != "running" ]; then
-        echo "  Starting CT$ct..."
-        pct start $ct && sleep 4
-    else
-        echo "  CT$ct: running"
+read -r CT_STORAGE CT_MONITOR CT_INFER CT_COLD SNAP_NAME DATASTORE COLD_DIR RESULTS_DIR SEEDS_CSV EXPORTER_PORT STORAGE_IP < <("$PY" - "$CONFIG_PATH" <<'PY'
+import sys
+from dark_data_lab.config import load_config
+cfg = load_config(sys.argv[1])
+px = cfg.proxmox
+for c in px.containers.values():
+    if c.vmid in px.forbidden_vmids:
+        raise SystemExit(f"FATAL: forbidden VMID {c.vmid}")
+s = px.containers["storage"]
+m = px.containers["monitor"]
+i = px.containers["infer"]
+co = px.containers["cold"]
+print(
+    s.vmid, m.vmid, i.vmid, co.vmid,
+    px.snapshot_name,
+    cfg.paths.datastore_dir,
+    cfg.paths.cold_archive_dir,
+    cfg.paths.results_dir,
+    ",".join(str(x) for x in cfg.experiment.seeds),
+    s.exporter_port or 8000,
+    s.ip,
+)
+PY
+)
+
+echo "=================================================================="
+echo "  Dark Data Lab v2 — Snapshot-Isolated Pipeline (mode=$MODE)"
+echo "  CT_STORAGE=$CT_STORAGE CT_MONITOR=$CT_MONITOR CT_INFER=$CT_INFER CT_COLD=$CT_COLD"
+echo "  Seeds: $SEEDS_CSV | Snapshot: $SNAP_NAME | Sample frac: $SAMPLE_FRACTION"
+echo "=================================================================="
+
+# 1. Verify lab containers are running and cold archive directory exists.
+for ct in "$CT_STORAGE" "$CT_MONITOR" "$CT_INFER" "$CT_COLD"; do
+  st=$(pct status "$ct" | awk '{print $2}')
+  if [[ "$st" != "running" ]]; then
+    echo "Starting CT$ct..."
+    pct start "$ct"
+    sleep 3
+  fi
+done
+pct exec "$CT_COLD" -- mkdir -p "$COLD_DIR"
+
+# 2. Sync latest code & configs to CT211 and CT213.
+tar --exclude='.git' --exclude='.venv' --exclude='data' --exclude='__pycache__' --exclude='.pytest_cache' \
+  -cf - pyproject.toml LICENSE config src scripts models \
+  | tee >(pct exec "$CT_STORAGE" -- tar -C /opt/dark-data-lab -xf -) \
+  | pct exec "$CT_INFER" -- tar -C /opt/dark-data-lab -xf - >/dev/null
+
+# 3. Verify datastore exists (materialize only if missing or --mode full requested).
+if ! pct exec "$CT_STORAGE" -- test -f "$DATASTORE/manifest.parquet"; then
+  if [[ "$MODE" == "full" ]]; then
+    pct exec "$CT_STORAGE" -- $CLEAN_ENV bash -c "cd /opt/dark-data-lab && /opt/dark-data-lab/.venv/bin/python -m dark_data_lab.ingest_corpus --config config/experiment.yaml --raw-dir /opt/dark-data-lab/raw-datasets --datastore $DATASTORE --results-dir /opt/dark-data-lab/results"
+  else
+    pct exec "$CT_STORAGE" -- $CLEAN_ENV bash -c "cd /opt/dark-data-lab && /opt/dark-data-lab/.venv/bin/python -m dark_data_lab.ingest_corpus --config config/experiment.yaml --raw-dir /opt/dark-data-lab/raw-datasets --datastore $DATASTORE --results-dir /opt/dark-data-lab/results --dry-run-small 1"
+  fi
+fi
+
+# 4. Sync frozen inference outputs to CT211 if already produced, else run CT213 inference now.
+if [[ ! -f "$RESULTS_DIR/classification_results.parquet" ]]; then
+  echo "Running frozen-artifact inference on CT$CT_INFER..."
+  pct exec "$CT_INFER" -- $CLEAN_ENV bash -c "cd /opt/dark-data-lab && /opt/dark-data-lab/.venv/bin/python -m dark_data_lab.km_infer --config config/experiment.yaml --datastore $DATASTORE --models-dir /opt/dark-data-lab/models --results-dir /opt/dark-data-lab/results"
+  pct exec "$CT_INFER" -- cat /opt/dark-data-lab/results/classification_results.parquet > "$RESULTS_DIR/classification_results.parquet"
+  pct exec "$CT_INFER" -- cat /opt/dark-data-lab/results/inference_metrics.json > "$RESULTS_DIR/inference_metrics.json"
+fi
+cat "$RESULTS_DIR/classification_results.parquet" | pct exec "$CT_STORAGE" -- bash -c "mkdir -p /opt/dark-data-lab/results && cat > /opt/dark-data-lab/results/classification_results.parquet"
+cat "$RESULTS_DIR/inference_metrics.json" | pct exec "$CT_STORAGE" -- bash -c "cat > /opt/dark-data-lab/results/inference_metrics.json"
+
+# 5. Take pristine pre-RQ3 snapshot on CT_STORAGE (refresh if already exists).
+if pct listsnapshot "$CT_STORAGE" 2>/dev/null | grep -qE "\b${SNAP_NAME}\b"; then
+  echo "Removing stale snapshot $SNAP_NAME on CT$CT_STORAGE..."
+  pct delsnapshot "$CT_STORAGE" "$SNAP_NAME"
+fi
+echo "Taking baseline snapshot $SNAP_NAME on CT$CT_STORAGE..."
+pct snapshot "$CT_STORAGE" "$SNAP_NAME" --description "Clean pre-RQ3 baseline ($MODE)"
+
+# 6. Execute 6 seeds x 5 fair policies with snapshot rollback + CT214 clear + page-cache drop.
+RUN_DIR="$RESULTS_DIR/rq3_runs"
+mkdir -p "$RUN_DIR"
+rm -f "$RUN_DIR"/*.json
+
+RAPL_FILE="/sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj"
+MAX_FILE="/sys/class/powercap/intel-rapl/intel-rapl:0/max_energy_range_uj"
+IFS=',' read -ra SEEDS <<< "$SEEDS_CSV"
+POLICIES=("P1_ttl5" "P2_ttl5_dedup" "P3_ttl3_cold_noml" "P4_ml_dedup_cold" "P5_oracle")
+
+for seed in "${SEEDS[@]}"; do
+  for policy in "${POLICIES[@]}"; do
+    echo ">>> Running $policy | seed=$seed"
+    pct rollback "$CT_STORAGE" "$SNAP_NAME"
+    pct start "$CT_STORAGE"
+    sleep 1
+    pct exec "$CT_COLD" -- bash -c "mkdir -p $COLD_DIR && rm -rf $COLD_DIR/*"
+    sync
+    echo 3 > /proc/sys/vm/drop_caches
+
+    START_UJ=""
+    MAX_UJ=""
+    if [[ -r "$RAPL_FILE" && -r "$MAX_FILE" ]]; then
+      START_UJ=$(cat "$RAPL_FILE")
+      MAX_UJ=$(cat "$MAX_FILE")
     fi
+
+    OUT_FILE="/opt/dark-data-lab/results/rq3_${policy}_seed${seed}.json"
+    pct exec "$CT_STORAGE" -- $CLEAN_ENV bash -c "cd /opt/dark-data-lab && /opt/dark-data-lab/.venv/bin/python -m dark_data_lab.rq3_experiment --config config/experiment.yaml --policy $policy --seed $seed --sample-fraction $SAMPLE_FRACTION --datastore $DATASTORE --cold-archive $COLD_DIR --results-dir /opt/dark-data-lab/results --state-file /opt/dark-data-lab/results/exporter_state.json --out-json $OUT_FILE"
+
+    END_UJ=""
+    if [[ -n "$START_UJ" && -r "$RAPL_FILE" ]]; then
+      END_UJ=$(cat "$RAPL_FILE")
+    fi
+
+    LOCAL_JSON="$RUN_DIR/rq3_${policy}_seed${seed}.json"
+    pct exec "$CT_STORAGE" -- cat "$OUT_FILE" > "$LOCAL_JSON"
+
+    # Stamp host git_commit and real Intel RAPL host bracket if available.
+    "$PY" - "$LOCAL_JSON" "$CONFIG_PATH" "$START_UJ" "$END_UJ" "$MAX_UJ" <<'PY'
+import json, sys
+from pathlib import Path
+from dark_data_lab.config import build_repro_metadata, load_config
+from dark_data_lab.energy_meter import rapl_delta_joules
+
+p = Path(sys.argv[1])
+cfg = load_config(sys.argv[2])
+d = json.loads(p.read_text(encoding="utf-8"))
+d["repro_metadata"] = build_repro_metadata(cfg)
+if sys.argv[3] and sys.argv[4] and sys.argv[5]:
+    rapl_j = rapl_delta_joules(int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]))
+    d["host_intel_rapl_joules"] = round(rapl_j, 6)
+p.write_text(json.dumps(d, indent=2), encoding="utf-8")
+PY
+
+    # Sync cold-archive delta to CT214 when bytes were migrated (keeps CT214 role empirical).
+    if [[ "$policy" == "P3_ttl3_cold_noml" || "$policy" == "P4_ml_dedup_cold" || "$policy" == "P5_oracle" ]]; then
+      if [[ "$seed" == "${SEEDS[0]}" ]]; then
+        pct exec "$CT_STORAGE" -- tar -C "$COLD_DIR" -cf - . | pct exec "$CT_COLD" -- tar -C "$COLD_DIR" -xf -
+      fi
+    fi
+  done
 done
 
-echo ""
-echo "[2/9] Snapshotting CT$CT_STORAGE and CT$CT_ML..."
-for ct in $CT_STORAGE $CT_ML; do
-    pct snapshot $ct pre_experiment \
-        --description "Before ${CORPUS_GB}GB run $(date +%Y-%m-%d)" 2>/dev/null \
-        && echo "  CT$ct: snapshot OK" \
-        || echo "  CT$ct: snapshot skipped (may already exist)"
-done
-
-if [ "$FRESH" = true ]; then
-    echo ""
-    echo "[*] Fresh mode — wiping datastore and cold archive before build"
-    pct exec $CT_STORAGE -- bash -c 'rm -rf /mnt/datastore/white /mnt/datastore/grey /mnt/datastore/dark /mnt/datastore/results /mnt/cold-archive/* 2>/dev/null; mkdir -p /mnt/datastore/results'
-fi
-
-# ---------------------------------------------------------------------------
-# Corpus stages. fetch_datasets.py and build_corpus.py land in the next
-# migration phases; until then the pipeline stops with a clear message
-# rather than silently producing an empty corpus.
-# ---------------------------------------------------------------------------
-echo ""
-echo "[3/9] Fetching authentic source datasets..."
-if pct exec $CT_STORAGE -- test -f /root/fetch_datasets.py; then
-    pct exec $CT_STORAGE -- python3 /root/fetch_datasets.py
-else
-    echo "  ERROR: /root/fetch_datasets.py is not present on CT$CT_STORAGE."
-    echo "  The corpus fetch stage is not implemented yet (migration phase 1)."
-    echo "  Copy scripts/fetch_datasets.py into the container and re-run."
-    exit 1
-fi
-
-echo ""
-echo "[4/9] Building the ${CORPUS_GB} GB corpus on CT$CT_STORAGE..."
-if pct exec $CT_STORAGE -- test -f /root/build_corpus.py; then
-    pct exec $CT_STORAGE -- python3 /root/build_corpus.py $CORPUS_GB
-else
-    echo "  ERROR: /root/build_corpus.py is not present on CT$CT_STORAGE."
-    echo "  The corpus build stage is not implemented yet (migration phase 2)."
-    echo "  Copy scripts/build_corpus.py into the container and re-run."
-    exit 1
-fi
-
-echo ""
-echo "[5/9] Starting carbon exporter on CT$CT_STORAGE (port 8000)..."
-pct exec $CT_STORAGE -- pkill -f dark_data_exporter.py 2>/dev/null || true
+# Restore clean state on CT211 after all destructive runs and verify live exporter scrape from CT212.
+pct rollback "$CT_STORAGE" "$SNAP_NAME"
+pct start "$CT_STORAGE"
 sleep 1
-pct exec $CT_STORAGE -- bash -c 'setsid python3 /root/dark_data_exporter.py > /root/exporter.log 2>&1 < /dev/null &'
-echo "  Exporter launched, waiting 10s for startup..."
-sleep 10
-METRICS=$(pct exec $CT_STORAGE -- curl -s http://localhost:8000/metrics 2>/dev/null | grep -c darkdata_storage || true)
-if [ "${METRICS:-0}" -gt 0 ]; then
-    echo "  Exporter OK — metrics confirmed on :8000"
-else
-    echo "  ERROR: exporter is running but metrics are unavailable"
-    echo "  ----- exporter.log -----"
-    pct exec $CT_STORAGE -- cat /root/exporter.log 2>/dev/null || true
-    echo "  ------------------------"
-    exit 1
-fi
+LAST_P4=$(ls -1 "$RUN_DIR"/rq3_P4_ml_dedup_cold_seed*.json | tail -n 1)
+"$PY" - "$LAST_P4" <<'PY' | pct exec "$CT_STORAGE" -- bash -c "cat > /opt/dark-data-lab/results/exporter_state.json"
+import json, sys
+from pathlib import Path
+d = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+print(json.dumps({
+    "policy": d["policy"],
+    "seed": d["seed"],
+    "phase": "complete",
+    "tier_bytes": {
+        "white": max(0, d["bytes_baseline_total"] - d["bytes_baseline_dark"] - d["false_deletions_white_bytes"]),
+        "grey": 0,
+        "dark": d["bytes_remaining_dark"],
+        "cold": d["bytes_cold_migrated"],
+    },
+    "migration_throughput_mb_s": d["migration_throughput_mb_s"],
+    "energy_joules": d["dedup_and_migration_joules"],
+    "co2_net_saved_kg_yr": d["net_carbon"]["net_co2_saved_kg_yr"],
+}))
+PY
+pct exec "$CT_STORAGE" -- bash -c "if [ -f /tmp/ddl_exporter.pid ]; then kill \$(cat /tmp/ddl_exporter.pid) 2>/dev/null || true; rm -f /tmp/ddl_exporter.pid; fi; setsid /opt/dark-data-lab/.venv/bin/python -m dark_data_lab.metrics_exporter --config /opt/dark-data-lab/config/experiment.yaml --state-file /opt/dark-data-lab/results/exporter_state.json </dev/null >/tmp/ddl_exporter.log 2>&1 & echo \$! > /tmp/ddl_exporter.pid"
+sleep 2
+echo "Checking Prometheus scrape endpoint from CT$CT_MONITOR -> http://${STORAGE_IP}:${EXPORTER_PORT}/metrics ..."
+pct exec "$CT_MONITOR" -- python3 -c "import urllib.request; body=urllib.request.urlopen('http://${STORAGE_IP}:${EXPORTER_PORT}/metrics', timeout=5).read().decode(); lines=[l for l in body.splitlines() if l.startswith('ddl_')]; print('Scrape OK, ddl metrics:'); print('\n'.join(lines[:15]))"
 
-echo ""
-echo "[6/9] RQ2 — KM classifier on CT$CT_ML (5-fold CV + held-out test + tiers)..."
-pct exec $CT_ML -- python3 /root/km_classifier.py
+# 7. Consolidate all runs into results/rq3_runs.json.
+"$PY" - "$RUN_DIR" "$RESULTS_DIR/rq3_runs.json" "$CONFIG_PATH" <<'PY'
+import json, sys
+from pathlib import Path
+from dark_data_lab.config import build_repro_metadata, load_config
 
-echo "  Verifying classifier outputs..."
-pct exec $CT_STORAGE -- bash -c "
-    MISSING=0
-    for f in classification_results.json rot_high_conf.txt classification_meta.json; do
-        if [ -f /mnt/datastore/results/\$f ]; then
-            echo \"  OK: \$f\"
-        else
-            echo \"  MISSING: \$f\"
-            MISSING=1
-        fi
-    done
-    if [ \"\$MISSING\" -eq 1 ]; then
-        echo '  ERROR: required classifier outputs missing — aborting'
-        exit 1
-    fi
-"
+run_dir = Path(sys.argv[1])
+out_path = Path(sys.argv[2])
+cfg = load_config(sys.argv[3])
+runs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(run_dir.glob("rq3_*.json"))]
+payload = {"repro_metadata": build_repro_metadata(cfg), "n_runs": len(runs), "runs": runs}
+out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+print(f"Consolidated {len(runs)} runs -> {out_path}")
+PY
 
-echo ""
-echo "[7/9] RQ3 — Three-group experiment on CT$CT_STORAGE..."
-echo "      Groups: A (time-based dry-run) | C (hybrid) | B (ML-driven)"
-pct exec $CT_STORAGE -- python3 /root/rq3_experiment.py \
-    $BASELINE_MIN $POSTCHANGE_MIN $INTERVAL_SEC
+# 8. Multi-org simulation + publication LaTeX tables & vector PDF figures.
+"$PY" -m dark_data_lab.multi_org_simulation --config "$CONFIG_PATH"
+"$PY" -m dark_data_lab.results_analysis --config "$CONFIG_PATH"
 
-echo ""
-echo "[8/9] Multi-organization simulation on CT$CT_ML..."
-pct exec $CT_ML -- python3 /root/multi_org_simulation.py
-
-echo ""
-echo ""
-echo "[9/9] Consolidated results..."
-pct exec $CT_STORAGE -- python3 /root/results_analysis.py
-
-echo ""
-echo "=========================================================="
-echo "  Done: $(date)"
-echo "  Dashboard : http://192.168.0.202:3000"
-echo "  Results   : /mnt/datastore/results/"
-echo ""
-echo "  Cleanup   : ./cleanup.sh"
-echo "  Full reset: ./cleanup.sh --full"
-echo "  Re-run    : ./cleanup.sh && ./run_pipeline.sh $CORPUS_GB $BASELINE_MIN $POSTCHANGE_MIN"
-echo "=========================================================="
+echo "Pipeline complete!"

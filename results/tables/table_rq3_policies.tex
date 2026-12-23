@@ -1,0 +1,18 @@
+\begin{table}[htbp]
+\centering
+\caption{RQ3 Fair Policy Comparison (6 paired seeds, Mean $\pm$ SD, net of $R_c=1$, $C_{\text{train}}$, and $C_{\text{infer}}$).}
+\label{tab:rq3_policies}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+Policy & Freed/Del (MB) & Cold (MB) & White FDR (\%) & Salv. Del & Net CO$_2$ Saved (kg/yr) & $p$ vs P4 (CO$_2$) & $p$ vs P4 (FDR) \\
+\midrule
+P1: TTL-5yr & 443.5 $\pm$ 24.1 & 0.0 $\pm$ 0.0 & 93.71 $\pm$ 0.35 & 131.2 & 0.00620 $\pm$ 0.00057 & 0.0312 & 0.0312 \\
+P2: TTL-5yr+Dedup & 443.5 $\pm$ 24.1 & 0.0 $\pm$ 0.0 & 93.67 $\pm$ 0.33 & 131.2 & 0.00619 $\pm$ 0.00056 & 0.0312 & 0.0312 \\
+P3: TTL-3yr+Cold & 443.5 $\pm$ 24.1 & 12.5 $\pm$ 1.4 & 93.67 $\pm$ 0.33 & 131.2 & 0.00619 $\pm$ 0.00057 & 0.0312 & 0.0312 \\
+P4: ML-KM+Cold & 0.6 $\pm$ 0.0 & 456.1 $\pm$ 24.3 & 0.04 $\pm$ 0.02 & 0.0 & 0.00434 $\pm$ 0.00045 & --- & --- \\
+P5: Oracle & 201.5 $\pm$ 18.4 & 0.3 $\pm$ 0.0 & 0.00 $\pm$ 0.00 & 0.0 & 0.00620 $\pm$ 0.00056 & --- & --- \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
