@@ -35,17 +35,48 @@ from dark_data_lab.dataset_split import (
 )
 
 
-def _fetch_pdf(url: str, timeout_sec: int) -> bytes | None:
+def _fetch_pdf_to_disk(
+    url: str,
+    dest: Path,
+    created_ts: float,
+    last_access_ts: float,
+    timeout_sec: int,
+    max_single_pdf_bytes: int = 50 * 1024 * 1024,
+) -> tuple[int, str] | None:
+    """Stream PDF straight to disk in 64 KiB chunks; return (size_bytes, sha256) or None.
+
+    Avoids pinning multi-GB PDF payloads inside ThreadPoolExecutor Future results.
+    """
+    tmp = dest.with_suffix(".pdf.part")
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "dark-data-lab/2.0 (academic research)"})
+        req = urllib.request.Request(url, headers={"User-Agent": "dark-data-lab/2.1 (academic research)"})
         with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
             if resp.status != 200:
                 return None
-            data = resp.read()
-            if data[:4] != b"%PDF":
+            first = resp.read(65536)
+            if not first or first[:4] != b"%PDF":
                 return None
-            return data
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            h = hashlib.sha256()
+            size = 0
+            with tmp.open("wb") as fh:
+                chunk = first
+                while chunk:
+                    size += len(chunk)
+                    if size > max_single_pdf_bytes:
+                        raise ValueError("PDF exceeded single-file safety cap")
+                    h.update(chunk)
+                    fh.write(chunk)
+                    chunk = resp.read(65536)
+        tmp.replace(dest)
+        os.utime(dest, (float(last_access_ts), float(created_ts)))
+        return size, h.hexdigest()
     except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
         return None
 
 
@@ -313,55 +344,85 @@ def materialize_corpus(
             pdf_jobs.extend(extra_pdf_candidates[: max_pdfs - len(pdf_jobs)])
         del loc_map, arxiv_recs
 
-        # Stream fetched PDFs directly to disk and cancel remaining futures once budget is reached.
+        # Stream fetched PDFs straight to disk in bounded waves (O(workers) RAM, zero Future byte retention).
         written_pdfs: dict[str, tuple[str, int, str]] = {}
         planned_pdf_bytes = 0
         non_pdf_budget_used = int(total_bytes)
-        pdf_byte_cap = max(0, target_bytes - non_pdf_budget_used) if dry_run_small_gb is not None else target_bytes
-        if pdf_jobs:
+        pdf_byte_cap = max(0, target_bytes - non_pdf_budget_used)
+        if pdf_jobs and pdf_byte_cap > 0:
             print(
                 f"[arxiv] streaming up to {len(pdf_jobs)} held-out PDFs from GCS mirror "
-                f"(cap={pdf_byte_cap/1e6:.0f} MB, workers={lim.pdf_fetch_workers})...",
+                f"(cap={pdf_byte_cap/1e6:.0f} MB, workers={lim.pdf_fetch_workers}, constant-RAM streaming)...",
                 flush=True,
             )
+            max_in_flight = max(lim.pdf_fetch_workers * 2, 16)
+            job_iter = iter(pdf_jobs)
+            done_cnt = 0
+            stop_submitting = False
             pool = concurrent.futures.ThreadPoolExecutor(max_workers=lim.pdf_fetch_workers)
             try:
-                futs = {
-                    pool.submit(_fetch_pdf, str(info["url"]), lim.pdf_timeout_sec): (r, info)
-                    for r, info in pdf_jobs
-                }
-                done_cnt = 0
-                for fut in concurrent.futures.as_completed(futs):
-                    done_cnt += 1
-                    r, _info = futs[fut]
-                    try:
-                        data = fut.result()
-                    except Exception:
-                        continue
-                    if data is None:
-                        continue
-                    if planned_pdf_bytes + len(data) > pdf_byte_cap:
-                        if planned_pdf_bytes >= int(pdf_byte_cap * 0.96):
-                            for pending in futs:
-                                pending.cancel()
+                in_flight: dict[concurrent.futures.Future[tuple[int, str] | None], tuple[dict[str, Any], Path]] = {}
+
+                def _fill() -> None:
+                    while not stop_submitting and len(in_flight) < max_in_flight:
+                        try:
+                            r_next, info_next = next(job_iter)
+                        except StopIteration:
                             break
-                        continue
-                    fid = str(r["file_id"])
-                    rel_path = str(r["rel_path"])
-                    if not rel_path.endswith(".pdf"):
-                        rel_path = str(Path(rel_path).with_suffix(".pdf"))
-                    dest = ds_root / rel_path
-                    _write_file_with_mtime(dest, data, float(r["created_ts"]), float(r["last_access_ts"]))
-                    written_pdfs[fid] = (rel_path, len(data), sha256_bytes(data))
-                    planned_pdf_bytes += len(data)
-                    pdf_fetched_ok += 1
-                    if pdf_fetched_ok % 50 == 0:
-                        print(
-                            f"  [arxiv] wrote {pdf_fetched_ok} PDFs ({planned_pdf_bytes/1e6:.1f} MB, checked {done_cnt}/{len(pdf_jobs)})",
-                            flush=True,
+                        rel_next = str(r_next["rel_path"])
+                        if not rel_next.endswith(".pdf"):
+                            rel_next = str(Path(rel_next).with_suffix(".pdf"))
+                        dest_next = ds_root / rel_next
+                        fut_next = pool.submit(
+                            _fetch_pdf_to_disk,
+                            str(info_next["url"]),
+                            dest_next,
+                            float(r_next["created_ts"]),
+                            float(r_next["last_access_ts"]),
+                            lim.pdf_timeout_sec,
                         )
+                        in_flight[fut_next] = (r_next, dest_next)
+
+                _fill()
+                while in_flight:
+                    done_set, _pending = concurrent.futures.wait(
+                        in_flight.keys(), return_when=concurrent.futures.FIRST_COMPLETED
+                    )
+                    for fut in done_set:
+                        r, dest = in_flight.pop(fut)
+                        done_cnt += 1
+                        try:
+                            res = fut.result()
+                        except Exception:
+                            res = None
+                        if res is None:
+                            continue
+                        sz, digest = res
+                        if planned_pdf_bytes + sz > pdf_byte_cap:
+                            try:
+                                dest.unlink()
+                            except OSError:
+                                pass
+                            if planned_pdf_bytes >= int(pdf_byte_cap * 0.96):
+                                stop_submitting = True
+                            continue
+                        fid = str(r["file_id"])
+                        rel_path = str(r["rel_path"])
+                        if not rel_path.endswith(".pdf"):
+                            rel_path = str(Path(rel_path).with_suffix(".pdf"))
+                        written_pdfs[fid] = (rel_path, sz, digest)
+                        planned_pdf_bytes += sz
+                        pdf_fetched_ok += 1
+                        if pdf_fetched_ok % 200 == 0:
+                            print(
+                                f"  [arxiv] wrote {pdf_fetched_ok} PDFs ({planned_pdf_bytes/1e6:.1f} MB, checked {done_cnt}/{len(pdf_jobs)})",
+                                flush=True,
+                            )
+                        if planned_pdf_bytes >= int(pdf_byte_cap * 0.995):
+                            stop_submitting = True
+                    _fill()
             finally:
-                pool.shutdown(wait=False, cancel_futures=True)
+                pool.shutdown(wait=True, cancel_futures=True)
 
         ax_count = 0
         for pid, items in needed_pids.items():
