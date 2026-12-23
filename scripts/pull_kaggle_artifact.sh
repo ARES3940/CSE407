@@ -44,6 +44,15 @@ if [[ ! -f "$DATA_TMP/models/artifact_meta.json" ]]; then
   exit 1
 fi
 
+rm -f \
+  "$MODELS_DIR/model.onnx" \
+  "$MODELS_DIR/model.joblib" \
+  "$MODELS_DIR/vectorizer_vocab.json" \
+  "$MODELS_DIR/svd_params.json" \
+  "$MODELS_DIR/scaler_params.json" \
+  "$MODELS_DIR/calibration_params.json" \
+  "$MODELS_DIR/artifact_meta.json"
+
 cp -f "$DATA_TMP/models/"* "$MODELS_DIR/"
 cp -f "$DATA_TMP/results/classification_benchmark.json" "$RESULTS_DIR/"
 if [[ -f "$DATA_TMP/results/dataset_audit.json" ]]; then
@@ -70,10 +79,14 @@ def sha256(p: Path) -> str:
     return h.hexdigest()
 
 checks = [(meta["artifact_filename"], meta["model_artifact_sha256"])]
-if meta.get("vectorizer_filename") and meta.get("vectorizer_sha256"):
-    checks.append((meta["vectorizer_filename"], meta["vectorizer_sha256"]))
-if meta.get("scaler_filename") and meta.get("scaler_sha256"):
-    checks.append((meta["scaler_filename"], meta["scaler_sha256"]))
+for fn_key, sha_key in (
+    ("vectorizer_filename", "vectorizer_sha256"),
+    ("svd_filename", "svd_sha256"),
+    ("scaler_filename", "scaler_sha256"),
+    ("calibration_filename", "calibration_sha256"),
+):
+    if meta.get(fn_key) and meta.get(sha_key):
+        checks.append((meta[fn_key], meta[sha_key]))
 
 for fname, expected in checks:
     fpath = models_dir / fname
@@ -84,5 +97,12 @@ for fname, expected in checks:
         raise SystemExit(f"ERROR: SHA-256 mismatch for {fname}: expected {expected}, got {actual}")
     print(f"Verified SHA-256 OK: {fname} ({actual[:16]}...)")
 
+git_commit = meta.get("repro_metadata", {}).get("git_commit", "unknown")
+print(f"Git commit        : {git_commit}")
+if not git_commit or git_commit.lower() == "unknown":
+    raise SystemExit("ERROR: artifact_meta.json has unknown git_commit!")
+print(f"Winner            : {meta.get('best_ablation')} / {meta.get('best_model')} ({meta.get('artifact_format')})")
+print(f"ONNX max diff     : {meta.get('onnx_max_proba_diff')}")
+print(f"Selected theta    : high={meta.get('chosen_theta_high')}  mid={meta.get('chosen_theta_mid')}")
 print(f"CodeCarbon C_train: {meta.get('codecarbon', {})}")
 PY

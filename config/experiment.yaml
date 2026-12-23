@@ -69,18 +69,17 @@ kaggle:
   src_dataset_slug: ahmedtashin/dark-data-lab-src-v2
   arxiv_gcs_base: "https://storage.googleapis.com/arxiv-dataset/arxiv/arxiv/pdf"
   train_limits:
-    # Raised from legacy low caps (9000/9000/6000 records) that capped the
-    # held-out corpus at ~0.61 GB / 9,001 files. Tuned so Kaggle training can
-    # produce a genuine multi-GB held-out slice; final materialized size is
-    # bounded by available CT211 /mnt/datastore disk (44 GB free) and
-    # corpus.target_corpus_gb. Adjust only here, never hardcode in scripts.
-    max_enron_records: 25000
-    max_zanbil_lines: 5000000
-    max_zanbil_segments: 25000
-    max_arxiv_papers: 15000
-    max_train_arxiv_pdfs: 2000
-    max_test_arxiv_pdfs_full: 12000
-    pdf_fetch_workers: 8
+    # Tuned from Phase A/B duplicate-rate probes so Enron alone provides
+    # authentic >1% cross-class byte-for-byte duplicates even at 10 GB, and
+    # arXiv provides genuine multi-GB PDFs inside CT211's 44 GB free disk.
+    max_enron_records: 360000
+    max_zanbil_lines: 4000000
+    max_zanbil_segments: 24000
+    zanbil_max_sample_lines: 150
+    max_arxiv_papers: 22000
+    max_train_arxiv_pdfs: 800
+    max_test_arxiv_pdfs_full: 6800
+    pdf_fetch_workers: 12
     pdf_timeout_sec: 15
     codecarbon_country_iso: "USA"
   datasets:
@@ -90,7 +89,7 @@ kaggle:
     backblaze_optional: aryanringshiaum/backblaze-hard-drive-test-data
 
 corpus:
-  target_corpus_gb: 25.0
+  target_corpus_gb: 10.0
   quick_corpus_gb: 1.0
   min_free_headroom_gb: 2.5
   t_split_quantile: 0.70
@@ -121,11 +120,21 @@ experiment:
   tfidf_max_features: 3000
   tfidf_ngram_range: [1, 2]
   tfidf_min_df: 3
-  per_class_cap: 3000
+  per_class_cap: 5000
   batch_size: 5000
-  thresholds: [0.50, 0.60, 0.70, 0.80, 0.90, 0.95]
+  tfidf_sublinear_tf: true
+  svd_n_components: 32
+  # Probability calibration (platt sigmoid per class, inner chronological slice strictly inside ts < T_split).
+  calibration_fraction: 0.20
+  min_calibration_rows: 20
+  # Validation-selected operating thresholds (override these config defaults;
+  # chosen values are recorded in models/artifact_meta.json).
+  thresholds: [0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95]
   chosen_theta_high: 0.80
   chosen_theta_mid: 0.60
+  white_fdr_cap: 0.01
+  salvageable_fdr_cap: 0.01
+  white_cold_fpr_cap: 0.05
   ttl_delete_years: 5
   ttl_cold_years: 3
   wilcoxon_alpha: 0.05

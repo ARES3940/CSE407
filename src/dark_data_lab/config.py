@@ -56,6 +56,7 @@ class KaggleTrainLimits:
     max_enron_records: int
     max_zanbil_lines: int
     max_zanbil_segments: int
+    zanbil_max_sample_lines: int
     max_arxiv_papers: int
     max_train_arxiv_pdfs: int
     max_test_arxiv_pdfs_full: int
@@ -98,9 +99,16 @@ class MLConfig:
     tfidf_min_df: int
     per_class_cap: int
     batch_size: int
+    tfidf_sublinear_tf: bool
+    svd_n_components: int
+    calibration_fraction: float
+    min_calibration_rows: int
     thresholds: tuple[float, ...]
     chosen_theta_high: float
     chosen_theta_mid: float
+    white_fdr_cap: float
+    salvageable_fdr_cap: float
+    white_cold_fpr_cap: float
     ttl_delete_years: float
     ttl_cold_years: float
     wilcoxon_alpha: float
@@ -260,6 +268,7 @@ def load_config(path: str | Path = "config/experiment.yaml") -> ExperimentConfig
         max_enron_records=int(_require(tl, "max_enron_records", "kaggle.train_limits")),
         max_zanbil_lines=int(_require(tl, "max_zanbil_lines", "kaggle.train_limits")),
         max_zanbil_segments=int(_require(tl, "max_zanbil_segments", "kaggle.train_limits")),
+        zanbil_max_sample_lines=int(_require(tl, "zanbil_max_sample_lines", "kaggle.train_limits")),
         max_arxiv_papers=int(_require(tl, "max_arxiv_papers", "kaggle.train_limits")),
         max_train_arxiv_pdfs=int(_require(tl, "max_train_arxiv_pdfs", "kaggle.train_limits")),
         max_test_arxiv_pdfs_full=int(_require(tl, "max_test_arxiv_pdfs_full", "kaggle.train_limits")),
@@ -316,11 +325,24 @@ def load_config(path: str | Path = "config/experiment.yaml") -> ExperimentConfig
         tfidf_max_features=int(_require(ex, "tfidf_max_features", "experiment")),
         tfidf_ngram_range=(int(ngram[0]), int(ngram[1])),
         tfidf_min_df=int(_require(ex, "tfidf_min_df", "experiment")),
+        tfidf_sublinear_tf=bool(_require(ex, "tfidf_sublinear_tf", "experiment")),
+        svd_n_components=int(_require(ex, "svd_n_components", "experiment")),
+        calibration_fraction=_validate_fraction(
+            _require(ex, "calibration_fraction", "experiment"), "experiment.calibration_fraction"
+        ),
+        min_calibration_rows=int(_require(ex, "min_calibration_rows", "experiment")),
         per_class_cap=int(_require(ex, "per_class_cap", "experiment")),
         batch_size=int(_require(ex, "batch_size", "experiment")),
         thresholds=thresholds,
         chosen_theta_high=theta_high,
         chosen_theta_mid=theta_mid,
+        white_fdr_cap=_validate_fraction(_require(ex, "white_fdr_cap", "experiment"), "experiment.white_fdr_cap"),
+        salvageable_fdr_cap=_validate_fraction(
+            _require(ex, "salvageable_fdr_cap", "experiment"), "experiment.salvageable_fdr_cap"
+        ),
+        white_cold_fpr_cap=_validate_fraction(
+            _require(ex, "white_cold_fpr_cap", "experiment"), "experiment.white_cold_fpr_cap"
+        ),
         ttl_delete_years=_validate_positive(_require(ex, "ttl_delete_years", "experiment"), "experiment.ttl_delete_years"),
         ttl_cold_years=_validate_positive(_require(ex, "ttl_cold_years", "experiment"), "experiment.ttl_cold_years"),
         wilcoxon_alpha=_validate_fraction(_require(ex, "wilcoxon_alpha", "experiment"), "experiment.wilcoxon_alpha", allow_zero=False),
@@ -410,7 +432,10 @@ def load_config(path: str | Path = "config/experiment.yaml") -> ExperimentConfig
 
 
 def get_git_commit(cwd: Path | None = None) -> str:
-    """Return short HEAD git commit hash, or 'unknown' if outside a git repo."""
+    """Return HEAD git commit hash via env override, git CLI, or staged git_commit.txt."""
+    env_commit = os.environ.get("DDL_GIT_COMMIT", "").strip()
+    if env_commit and env_commit.lower() != "unknown":
+        return env_commit
     try:
         res = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -420,9 +445,18 @@ def get_git_commit(cwd: Path | None = None) -> str:
             check=True,
             timeout=5,
         )
-        return res.stdout.strip()
+        commit = res.stdout.strip()
+        if commit:
+            return commit
     except (OSError, subprocess.SubprocessError):
-        return "unknown"
+        pass
+    if cwd is not None:
+        for candidate in (cwd / "git_commit.txt", cwd.parent / "git_commit.txt"):
+            if candidate.is_file():
+                text = candidate.read_text(encoding="utf-8").strip()
+                if text and text.lower() != "unknown":
+                    return text
+    return "unknown"
 
 
 def read_model_artifact_sha256(artifact_meta_path: Path | None) -> str | None:

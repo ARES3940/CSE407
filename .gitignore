@@ -72,6 +72,7 @@ results/salvageable_files.txt
 results/rot_files.txt
 
 # Track lightweight provenance & publication artifacts
+models/*.json
 !models/artifact_meta.json
 !results/tables/*.tex
 !results/figures/*.pdf

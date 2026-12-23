@@ -25,6 +25,8 @@ from dark_data_lab.dataset_split import CLASSES, LABEL_MAP
 from dark_data_lab.energy_meter import EnergyMeter
 from dark_data_lab.features import (
     METADATA_FEATURE_NAMES,
+    apply_platt_calibration,
+    apply_svd_from_json,
     build_metadata_matrix,
     combine_features,
     extract_text_from_file,
@@ -54,7 +56,16 @@ def _runtime_versions() -> dict[str, str]:
     return versions
 
 
-def _verify_and_load_artifact(models_dir: Path) -> tuple[dict[str, Any], Any, dict[str, Any] | None, dict[str, Any] | None]:
+def _verify_and_load_artifact(
+    models_dir: Path,
+) -> tuple[
+    dict[str, Any],
+    Any,
+    dict[str, Any] | None,
+    dict[str, Any] | None,
+    dict[str, Any] | None,
+    dict[str, Any] | None,
+]:
     meta_path = models_dir / "artifact_meta.json"
     if not meta_path.is_file():
         raise FileNotFoundError(f"Missing artifact metadata: {meta_path}")
@@ -69,19 +80,22 @@ def _verify_and_load_artifact(models_dir: Path) -> tuple[dict[str, Any], Any, di
             f"SHA-256 mismatch for {model_path.name}: expected {meta['model_artifact_sha256']}, got {actual_sha}"
         )
 
-    tfidf_spec = None
-    if meta.get("vectorizer_filename"):
-        vp = models_dir / str(meta["vectorizer_filename"])
-        if meta.get("vectorizer_sha256") and _sha256_file(vp) != meta["vectorizer_sha256"]:
-            raise ValueError(f"SHA-256 mismatch for {vp.name}")
-        tfidf_spec = json.loads(vp.read_text(encoding="utf-8"))
+    def _load_verified_json(fn_key: str, sha_key: str) -> dict[str, Any] | None:
+        fname = meta.get(fn_key)
+        if not fname:
+            return None
+        fpath = models_dir / str(fname)
+        if not fpath.is_file():
+            raise FileNotFoundError(f"Missing artifact companion file: {fpath}")
+        expected_sha = meta.get(sha_key)
+        if expected_sha and _sha256_file(fpath) != expected_sha:
+            raise ValueError(f"SHA-256 mismatch for {fpath.name}")
+        return json.loads(fpath.read_text(encoding="utf-8"))
 
-    scaler_spec = None
-    if meta.get("scaler_filename"):
-        sp = models_dir / str(meta["scaler_filename"])
-        if meta.get("scaler_sha256") and _sha256_file(sp) != meta["scaler_sha256"]:
-            raise ValueError(f"SHA-256 mismatch for {sp.name}")
-        scaler_spec = json.loads(sp.read_text(encoding="utf-8"))
+    tfidf_spec = _load_verified_json("vectorizer_filename", "vectorizer_sha256")
+    svd_spec = _load_verified_json("svd_filename", "svd_sha256")
+    scaler_spec = _load_verified_json("scaler_filename", "scaler_sha256")
+    cal_spec = _load_verified_json("calibration_filename", "calibration_sha256")
 
     fmt = meta["artifact_format"]
     if fmt == "onnx":
@@ -93,7 +107,7 @@ def _verify_and_load_artifact(models_dir: Path) -> tuple[dict[str, Any], Any, di
         model_obj = ort.InferenceSession(str(model_path), sess_options=sess_opts, providers=["CPUExecutionProvider"])
     else:
         model_obj = joblib.load(model_path)
-    return meta, model_obj, tfidf_spec, scaler_spec
+    return meta, model_obj, tfidf_spec, svd_spec, scaler_spec, cal_spec
 
 
 def _predict_proba_batch(model_obj: Any, artifact_format: str, X_batch: Any) -> np.ndarray:
@@ -121,7 +135,7 @@ def run_inference(
     man_path = manifest_path or (ds_root / "manifest.parquet")
 
     validate_feature_columns(list(METADATA_FEATURE_NAMES))
-    meta, model_obj, tfidf_spec, scaler_spec = _verify_and_load_artifact(mod_root)
+    meta, model_obj, tfidf_spec, svd_spec, scaler_spec, cal_spec = _verify_and_load_artifact(mod_root)
     df = pd.read_parquet(man_path).reset_index(drop=True)
 
     ablation = str(meta["best_ablation"])
@@ -144,18 +158,21 @@ def run_inference(
             refs = resolve_source_ref_ts(batch_df, ref_ts_map)
             meta_mat = build_metadata_matrix(batch_df, refs, cfg.corpus)
 
-            tfidf_mat = None
+            text_feats: Any = None
             if ablation != "metadata_only":
                 if tfidf_spec is None:
                     raise ValueError(f"Ablation '{ablation}' requires vectorizer_vocab.json")
                 texts = [
-                    extract_text_from_file(ds_root / str(r["rel_path"]), read_win, extension=str(r["extension"]))
-                    for _, r in batch_df.iterrows()
+                    extract_text_from_file(ds_root / str(rel), read_win, extension=str(ext))
+                    for rel, ext in zip(batch_df["rel_path"].tolist(), batch_df["extension"].tolist())
                 ]
                 tfidf_mat = transform_tfidf_from_json(texts, tfidf_spec)
+                text_feats = apply_svd_from_json(tfidf_mat, svd_spec) if svd_spec is not None else tfidf_mat
 
-            X_b = combine_features(ablation, tfidf_mat, meta_mat, scaler_spec=scaler_spec)
+            X_b = combine_features(ablation, text_feats, meta_mat, scaler_spec=scaler_spec)
             probs = _predict_proba_batch(model_obj, artifact_format, X_b)
+            if cal_spec is not None:
+                probs = apply_platt_calibration(probs, cal_spec)
             all_probs.append(probs)
 
     reading = meter.reading
@@ -197,6 +214,7 @@ def run_inference(
     is_white = y_true == LABEL_MAP["white"]
     is_salv = df["dark_subtype"].to_numpy() == "cold_salvageable"
     flagged = prob_dark >= theta_high
+    flagged_mid = prob_dark >= theta_mid
 
     heldout_metrics = {
         "accuracy": round(float(accuracy_score(y_true, pred_idx)), 6) if len(y_true) else 0.0,
@@ -209,6 +227,7 @@ def run_inference(
         )
         if is_salv.any()
         else 0.0,
+        "white_cold_fpr_at_theta_mid": round(float((flagged_mid & is_white).sum() / max(1, is_white.sum())), 6),
     }
 
     n_files = len(df)
@@ -222,6 +241,7 @@ def run_inference(
         ),
         "artifact_format": artifact_format,
         "artifact_filename": meta["artifact_filename"],
+        "calibration_method": meta.get("calibration_method"),
         "best_ablation": ablation,
         "best_model": meta["best_model"],
         "n_files": n_files,
@@ -245,9 +265,15 @@ def run_inference(
     print("  CT213 Frozen-Artifact Inference Complete (Zero Retraining)")
     print("=" * 66)
     print(f"  Model     : {ablation} / {meta['best_model']} ({artifact_format})")
+    print(f"  Calib     : {meta.get('calibration_method', 'none')}")
     print(f"  Files     : {n_files}")
     print(f"  Held-out  : acc={heldout_metrics['accuracy']:.4f}  f1={heldout_metrics['f1_macro']:.4f}  pr_auc={heldout_metrics['dark_pr_auc']:.4f}")
-    print(f"  FDR@0.80  : white={heldout_metrics['fdr_white_at_theta_high']:.4f}  salvageable={heldout_metrics['fdr_salvageable_at_theta_high']:.4f}  recall={heldout_metrics['dark_recall_at_theta_high']:.4f}")
+    print(
+        f"  FDR@{theta_high:.2f}  : white={heldout_metrics['fdr_white_at_theta_high']:.4f}  "
+        f"salvageable={heldout_metrics['fdr_salvageable_at_theta_high']:.4f}  "
+        f"recall={heldout_metrics['dark_recall_at_theta_high']:.4f}  "
+        f"cold_fpr@{theta_mid:.2f}={heldout_metrics['white_cold_fpr_at_theta_mid']:.4f}"
+    )
     print(f"  Energy    : {reading.energy_joules:.4f} J ({reading.measurement_mode}) | {energy_per_1k:.4f} J/1k files")
     print(f"  C_infer   : {infer_co2:.8f} kg CO2 | latency={latency_ms:.4f} ms/file | peak_rss={reading.peak_rss_mb:.1f} MB")
     print(f"  Saved to  : {metrics_path}")

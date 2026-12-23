@@ -30,6 +30,7 @@ from dark_data_lab.dataset_split import (
     format_enron_bytes,
     format_zanbil_bytes,
     parse_nginx_line,
+    recompute_is_duplicate,
     sha256_bytes,
 )
 
@@ -122,21 +123,29 @@ def materialize_corpus(
 
     _assert_held_out_only(test_df, t_split)
 
-    # For --dry-run-small, keep all lightweight records (~15 MB) + cap real PDF downloads to target GB.
+    # For --dry-run-small, keep all lightweight records + cap real PDF downloads to target GB.
     lim = cfg.kaggle.train_limits
     max_pdfs = lim.max_test_arxiv_pdfs_full
     if dry_run_small_gb is not None:
         target_bytes = int(dry_run_small_gb * 1000**3)
-        # Estimate ~0.9 MB average arXiv PDF size so quick mode stays bounded safely within budget.
-        # Bounded by target_bytes (and the config cap); the arbitrary 400-PDF ceiling is removed so a
-        # larger quick slice can be materialized when the datastore budget allows.
-        max_pdfs = max(30, min(lim.max_test_arxiv_pdfs_full, int((target_bytes * 0.85) / 900_000)))
+        # Estimate ~1.4 MB average arXiv PDF size so quick mode stays bounded near target_bytes.
+        max_pdfs = max(30, min(lim.max_test_arxiv_pdfs_full, int((target_bytes * 0.70) / 1_400_000)))
         work_df = _select_stratified_subset(test_df, max_pdf_count=max_pdfs, seed=cfg.experiment.seeds[0])
     else:
         target_bytes = int(cfg.corpus.target_corpus_gb * 1000**3)
         work_df = test_df.copy()
 
-    loc_map = {str(row["file_id"]): row for _, row in loc_df.iterrows()}
+    # Plain Python dict (avoid storing 124k heavy pd.Series objects in CT211's 1.5 GB RAM).
+    loc_map: dict[str, tuple[str, str, float]] = {}
+    t_hist_col = loc_df["t_hist"].tolist() if "t_hist" in loc_df.columns else [0.0] * len(loc_df)
+    for fid, lkind, lval, th in zip(
+        loc_df["file_id"].tolist(),
+        loc_df["locator_kind"].tolist(),
+        loc_df["locator_value"].tolist(),
+        t_hist_col,
+    ):
+        loc_map[str(fid)] = (str(lkind), str(lval), float(th) if pd.notna(th) else 0.0)
+    del loc_df, test_df
 
     if clean and ds_root.exists():
         # Preserve mount point itself if /mnt/datastore is a mount; remove children only.
@@ -147,10 +156,11 @@ def materialize_corpus(
                 child.unlink()
     ds_root.mkdir(parents=True, exist_ok=True)
 
-    # Group rows by source for single-pass streaming reads.
-    enron_rows = work_df[work_df["source_dataset"] == "enron"]
-    zanbil_rows = work_df[work_df["source_dataset"] == "zanbil"]
-    arxiv_rows = work_df[work_df["source_dataset"] == "arxiv"]
+    # Group rows as plain dicts for single-pass streaming reads with low memory overhead.
+    enron_recs = work_df[work_df["source_dataset"] == "enron"].to_dict(orient="records")
+    zanbil_recs = work_df[work_df["source_dataset"] == "zanbil"].to_dict(orient="records")
+    arxiv_recs = work_df[work_df["source_dataset"] == "arxiv"].to_dict(orient="records")
+    del work_df
 
     materialized: list[dict[str, Any]] = []
     total_bytes = 0
@@ -158,14 +168,14 @@ def materialize_corpus(
     pdf_fallback_meta = 0
 
     # 1. Enron held-out emails (exact row indices from emails.csv)
-    if len(enron_rows) > 0:
+    if enron_recs:
         emails_csv = _find_raw_file(raw_root, "emails.csv")
         csv.field_size_limit(min(sys.maxsize, 10_000_000))
-        target_idx_to_row: dict[int, pd.Series] = {}
-        for _, r in enron_rows.iterrows():
+        target_idx_to_row: dict[int, dict[str, Any]] = {}
+        for r in enron_recs:
             loc = loc_map.get(str(r["file_id"]))
             if loc is not None:
-                target_idx_to_row[int(loc["locator_value"])] = r
+                target_idx_to_row[int(loc[1])] = r
         max_row_idx = max(target_idx_to_row.keys()) if target_idx_to_row else -1
         with emails_csv.open("r", encoding="utf-8", errors="ignore", newline="") as fh:
             reader = csv.DictReader(fh)
@@ -180,25 +190,23 @@ def materialize_corpus(
                     continue
                 dest = ds_root / str(r["rel_path"])
                 _write_file_with_mtime(dest, payload, float(r["created_ts"]), float(r["last_access_ts"]))
-                rec = r.to_dict()
-                rec["size_bytes"] = len(payload)
-                rec["sha256"] = sha256_bytes(payload)
-                materialized.append(rec)
+                r["size_bytes"] = len(payload)
+                r["sha256"] = sha256_bytes(payload)
+                materialized.append(r)
                 total_bytes += len(payload)
-        print(f"[enron] materialized {sum(1 for m in materialized if m['source_dataset']=='enron')} held-out files")
+        del target_idx_to_row, enron_recs
+        print(f"[enron] materialized {sum(1 for m in materialized if m['source_dataset']=='enron')} held-out files", flush=True)
 
     # 2. Zanbil held-out log segments (strictly < t_hist lines; zero future info)
-    if len(zanbil_rows) > 0:
+    if zanbil_recs:
         access_log = _find_raw_file(raw_root, "access.log")
-        path_to_rows: dict[str, list[tuple[pd.Series, float]]] = {}
-        max_t_hist = 0.0
-        for _, r in zanbil_rows.iterrows():
+        path_to_rows: dict[str, list[tuple[dict[str, Any], float]]] = {}
+        for r in zanbil_recs:
             loc = loc_map.get(str(r["file_id"]))
             if loc is None:
                 continue
-            key = str(loc["locator_value"])
-            t_hist = float(loc["t_hist"])
-            max_t_hist = max(max_t_hist, t_hist)
+            key = loc[1]
+            t_hist = loc[2]
             path_to_rows.setdefault(key, []).append((r, t_hist))
 
         seg_data: dict[str, dict[str, Any]] = {
@@ -223,7 +231,7 @@ def materialize_corpus(
                             sd["first_ts"] = ts
                         if ts > sd["last_ts"]:
                             sd["last_ts"] = ts
-                        if len(sd["samples"]) < 12:
+                        if len(sd["samples"]) < lim.zanbil_max_sample_lines:
                             sd["samples"].append(line.strip())
                 if scanned >= lim.max_zanbil_lines:
                     break
@@ -244,27 +252,28 @@ def materialize_corpus(
                 )
                 dest = ds_root / str(r["rel_path"])
                 _write_file_with_mtime(dest, payload, float(r["created_ts"]), float(r["last_access_ts"]))
-                rec = r.to_dict()
-                rec["size_bytes"] = len(payload)
-                rec["sha256"] = sha256_bytes(payload)
-                materialized.append(rec)
+                r["size_bytes"] = len(payload)
+                r["sha256"] = sha256_bytes(payload)
+                materialized.append(r)
                 total_bytes += len(payload)
                 z_count += 1
-        print(f"[zanbil] materialized {z_count} held-out segments")
+        del path_to_rows, seg_data, zanbil_recs
+        print(f"[zanbil] materialized {z_count} held-out segments", flush=True)
 
     # 3. arXiv held-out papers (real PDFs from GCS mirror + leak-free JSON/TEX metadata)
-    if len(arxiv_rows) > 0:
+    if arxiv_recs:
         arxiv_json = _find_raw_file(raw_root, "arxiv-metadata-oai-snapshot.json")
-        needed_pids: dict[str, list[tuple[pd.Series, dict[str, Any]]]] = {}
-        pdf_jobs: list[tuple[pd.Series, dict[str, Any]]] = []
-        for _, r in arxiv_rows.iterrows():
+        needed_pids: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+        pdf_jobs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for r in arxiv_recs:
             loc = loc_map.get(str(r["file_id"]))
             if loc is None:
                 continue
-            info = json.loads(str(loc["locator_value"]))
+            lkind, lval, _ = loc
+            info = json.loads(lval)
             pid = str(info["id"])
             needed_pids.setdefault(pid, []).append((r, info))
-            if str(loc["locator_kind"]) == "arxiv_gcs_pdf" and str(r["extension"]) == ".pdf":
+            if lkind == "arxiv_gcs_pdf" and str(r["extension"]) == ".pdf":
                 pdf_jobs.append((r, info))
 
         # Keep metadata snapshot indexed only for needed held-out paper IDs.
@@ -279,83 +288,126 @@ def materialize_corpus(
                     continue
                 pid = str(p.get("id", "")).strip()
                 if pid in needed_pids:
-                    paper_meta[pid] = p
+                    paper_meta[pid] = {
+                        "id": pid,
+                        "categories": p.get("categories", ""),
+                        "title": p.get("title", ""),
+                        "authors": p.get("authors", ""),
+                        "abstract": p.get("abstract", ""),
+                    }
 
         # If dry-run needs more PDFs than currently marked .pdf, also upgrade arxiv_gcs_pdf locators up to max_pdfs.
-        extra_pdf_candidates: list[tuple[pd.Series, dict[str, Any]]] = []
+        extra_pdf_candidates: list[tuple[dict[str, Any], dict[str, Any]]] = []
         if len(pdf_jobs) < max_pdfs:
             already = {str(r["file_id"]) for r, _ in pdf_jobs}
-            for _, r in arxiv_rows.iterrows():
+            for r in arxiv_recs:
                 fid = str(r["file_id"])
                 if fid in already:
                     continue
                 loc = loc_map.get(fid)
-                if loc is not None and str(loc["locator_kind"]) == "arxiv_gcs_pdf":
-                    extra_pdf_candidates.append((r, json.loads(str(loc["locator_value"]))))
+                if loc is not None and loc[0] == "arxiv_gcs_pdf":
+                    extra_pdf_candidates.append((r, json.loads(loc[1])))
             extra_pdf_candidates.sort(
                 key=lambda item: hashlib.blake2b(str(item[0]["file_id"]).encode("utf-8"), digest_size=4).digest()
             )
             pdf_jobs.extend(extra_pdf_candidates[: max_pdfs - len(pdf_jobs)])
+        del loc_map, arxiv_recs
 
-        pdf_bytes_map: dict[str, bytes] = {}
+        # Stream fetched PDFs directly to disk and cancel remaining futures once budget is reached.
+        written_pdfs: dict[str, tuple[str, int, str]] = {}
+        planned_pdf_bytes = 0
+        non_pdf_budget_used = int(total_bytes)
+        pdf_byte_cap = max(0, target_bytes - non_pdf_budget_used) if dry_run_small_gb is not None else target_bytes
         if pdf_jobs:
-            print(f"[arxiv] fetching up to {len(pdf_jobs)} held-out PDFs from GCS mirror...")
-            with concurrent.futures.ThreadPoolExecutor(max_workers=lim.pdf_fetch_workers) as pool:
+            print(
+                f"[arxiv] streaming up to {len(pdf_jobs)} held-out PDFs from GCS mirror "
+                f"(cap={pdf_byte_cap/1e6:.0f} MB, workers={lim.pdf_fetch_workers})...",
+                flush=True,
+            )
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=lim.pdf_fetch_workers)
+            try:
                 futs = {
-                    pool.submit(_fetch_pdf, str(info["url"]), lim.pdf_timeout_sec): str(r["file_id"])
+                    pool.submit(_fetch_pdf, str(info["url"]), lim.pdf_timeout_sec): (r, info)
                     for r, info in pdf_jobs
                 }
+                done_cnt = 0
                 for fut in concurrent.futures.as_completed(futs):
-                    fid = futs[fut]
-                    data = fut.result()
-                    if data is not None:
-                        if total_bytes + len(data) <= target_bytes or dry_run_small_gb is None:
-                            pdf_bytes_map[fid] = data
-                            pdf_fetched_ok += 1
+                    done_cnt += 1
+                    r, _info = futs[fut]
+                    try:
+                        data = fut.result()
+                    except Exception:
+                        continue
+                    if data is None:
+                        continue
+                    if planned_pdf_bytes + len(data) > pdf_byte_cap:
+                        if planned_pdf_bytes >= int(pdf_byte_cap * 0.96):
+                            for pending in futs:
+                                pending.cancel()
+                            break
+                        continue
+                    fid = str(r["file_id"])
+                    rel_path = str(r["rel_path"])
+                    if not rel_path.endswith(".pdf"):
+                        rel_path = str(Path(rel_path).with_suffix(".pdf"))
+                    dest = ds_root / rel_path
+                    _write_file_with_mtime(dest, data, float(r["created_ts"]), float(r["last_access_ts"]))
+                    written_pdfs[fid] = (rel_path, len(data), sha256_bytes(data))
+                    planned_pdf_bytes += len(data)
+                    pdf_fetched_ok += 1
+                    if pdf_fetched_ok % 50 == 0:
+                        print(
+                            f"  [arxiv] wrote {pdf_fetched_ok} PDFs ({planned_pdf_bytes/1e6:.1f} MB, checked {done_cnt}/{len(pdf_jobs)})",
+                            flush=True,
+                        )
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
 
         ax_count = 0
         for pid, items in needed_pids.items():
             paper = paper_meta.get(pid)
             for r, info in items:
                 fid = str(r["file_id"])
-                rel_path = str(r["rel_path"])
-                ext = str(r["extension"])
-                if fid in pdf_bytes_map:
-                    payload = pdf_bytes_map[fid]
+                if fid in written_pdfs:
+                    rel_path, sz, digest = written_pdfs[fid]
                     ext = ".pdf"
-                    if not rel_path.endswith(".pdf"):
-                        rel_path = str(Path(rel_path).with_suffix(".pdf"))
                 else:
                     if paper is None:
                         continue
+                    rel_path = str(r["rel_path"])
+                    ext = str(r["extension"])
                     ext = ext if ext != ".pdf" else ".json"
                     if rel_path.endswith(".pdf"):
                         rel_path = str(Path(rel_path).with_suffix(".json"))
                     payload = format_arxiv_metadata_bytes(paper, {"version": info["version"]}, ext)
                     if str(r["extension"]) == ".pdf":
                         pdf_fallback_meta += 1
+                    dest = ds_root / rel_path
+                    _write_file_with_mtime(dest, payload, float(r["created_ts"]), float(r["last_access_ts"]))
+                    sz = len(payload)
+                    digest = sha256_bytes(payload)
 
-                dest = ds_root / rel_path
-                _write_file_with_mtime(dest, payload, float(r["created_ts"]), float(r["last_access_ts"]))
-                rec = r.to_dict()
-                rec["rel_path"] = rel_path
-                rec["extension"] = ext
-                rec["size_bytes"] = len(payload)
-                rec["sha256"] = sha256_bytes(payload)
-                materialized.append(rec)
-                total_bytes += len(payload)
+                r["rel_path"] = rel_path
+                r["extension"] = ext
+                r["size_bytes"] = sz
+                r["sha256"] = digest
+                materialized.append(r)
+                total_bytes += sz
                 ax_count += 1
+        del paper_meta, needed_pids, written_pdfs
         print(
             f"[arxiv] materialized {ax_count} held-out records "
-            f"(pdfs_fetched={pdf_fetched_ok}, pdf_meta_fallbacks={pdf_fallback_meta})"
+            f"(pdfs_fetched={pdf_fetched_ok}, pdf_meta_fallbacks={pdf_fallback_meta})",
+            flush=True,
         )
 
-    mat_df = build_manifest_df(materialized)
+    mat_df = recompute_is_duplicate(build_manifest_df(materialized))
     _assert_held_out_only(mat_df, t_split)
     manifest_out = ds_root / "manifest.parquet"
     mat_df.to_parquet(manifest_out, index=False)
 
     audit = audit_manifest_overlap(mat_df)
+    dup_info = audit["duplicate_bytes_summary"]
     summary = {
         "repro_metadata": build_repro_metadata(cfg),
         "datastore_dir": str(ds_root),
@@ -375,6 +427,10 @@ def materialize_corpus(
     print(
         f"Materialized {len(mat_df)} held-out files ({total_bytes / 1e9:.4f} GB) -> {ds_root}\n"
         f"Overlapping extensions across all classes: {audit['overlapping_extensions_all_classes']}\n"
+        f"On-disk exact SHA-256 duplicates: {dup_info['redundant_files']} files, "
+        f"{dup_info['redundant_bytes'] / 1e6:.2f} MB ({dup_info['redundant_pct_of_corpus']:.2f}% of corpus), "
+        f"cross-class={dup_info['cross_class_redundant_bytes'] / 1e6:.2f} MB "
+        f"({dup_info['cross_class_redundant_pct_of_corpus']:.2f}%)\n"
         f"Summary: {summary_path}"
     )
     return summary

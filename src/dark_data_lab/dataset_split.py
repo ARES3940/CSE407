@@ -115,6 +115,56 @@ def enron_extension_for_id(file_id: str) -> str:
     return ".eml" if (h % 5) != 0 else ".txt"
 
 
+def enron_extension_for_body(body_key: str) -> str:
+    """Deterministic body-hash extension assignment preserving cross-mailbox duplicates.
+
+    Assigns ``.txt`` (50%) and ``.eml`` (50%) independently of ground-truth label
+    so identical corporate messages forwarded across mailboxes retain matching
+    format and remain authentic byte-for-byte duplicates on disk.
+    """
+    h = int(hashlib.blake2b(body_key.encode("utf-8"), digest_size=2).hexdigest(), 16)
+    return ".txt" if (h % 2) == 0 else ".eml"
+
+
+def recompute_is_duplicate(df: pd.DataFrame) -> pd.DataFrame:
+    """Recompute ``is_duplicate`` strictly from exact SHA-256 values present in ``df``."""
+    out = df.copy()
+    ordered = out.sort_values(["created_ts", "file_id"], kind="mergesort")
+    dup_flags = ordered.duplicated(subset=["sha256"], keep="first")
+    out["is_duplicate"] = dup_flags.reindex(out.index).astype(bool)
+    return out
+
+
+def duplicate_bytes_summary(df: pd.DataFrame) -> dict[str, Any]:
+    """Compute exact redundant SHA-256 bytes and cross-class duplicate overlap."""
+    total_bytes = int(df["size_bytes"].sum())
+    dup_groups = 0
+    redundant_files = 0
+    redundant_bytes = 0
+    cross_cls_groups = 0
+    cross_cls_redundant_bytes = 0
+    for _digest, g in df.groupby("sha256", sort=False):
+        if len(g) < 2:
+            continue
+        dup_groups += 1
+        extra_n = len(g) - 1
+        extra_b = int(g["size_bytes"].sum() - g["size_bytes"].iloc[0])
+        redundant_files += extra_n
+        redundant_bytes += extra_b
+        if g["ground_truth_label"].nunique() > 1:
+            cross_cls_groups += 1
+            cross_cls_redundant_bytes += extra_b
+    return {
+        "duplicate_groups": dup_groups,
+        "redundant_files": redundant_files,
+        "redundant_bytes": redundant_bytes,
+        "redundant_pct_of_corpus": round(100.0 * redundant_bytes / total_bytes, 4) if total_bytes else 0.0,
+        "cross_class_groups": cross_cls_groups,
+        "cross_class_redundant_bytes": cross_cls_redundant_bytes,
+        "cross_class_redundant_pct_of_corpus": round(100.0 * cross_cls_redundant_bytes / total_bytes, 4) if total_bytes else 0.0,
+    }
+
+
 def zanbil_extension_for_key(resource_key: str) -> str:
     """Deterministic label-independent extension assignment (`.log`, `.csv`, `.json`)."""
     h = int(hashlib.blake2b(resource_key.encode("utf-8"), digest_size=2).hexdigest(), 16)
@@ -363,14 +413,17 @@ def audit_manifest_overlap(df: pd.DataFrame) -> dict[str, Any]:
     dup_count = int(df["is_duplicate"].sum())
     sup_count = int(df["is_superseded"].sum())
     subtype_counts = {str(k): int(v) for k, v in Counter(df["dark_subtype"]).items()}
+    dup_stats = duplicate_bytes_summary(df)
     return {
         "total_rows": int(len(df)),
+        "total_bytes": int(df["size_bytes"].sum()),
         "class_counts": class_counts,
         "extensions_by_class": ext_by_class,
         "overlapping_extensions_all_classes": sorted(common_exts),
         "timestamp_ranges_by_class": ts_ranges,
         "has_global_timestamp_overlap": bool(latest_min <= earliest_max),
         "duplicate_rows": dup_count,
+        "duplicate_bytes_summary": dup_stats,
         "superseded_rows": sup_count,
         "dark_subtypes": subtype_counts,
     }

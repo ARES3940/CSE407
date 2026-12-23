@@ -292,12 +292,16 @@ def transform_tfidf_from_json(texts: list[str], tfidf_spec: dict[str, Any]) -> s
 
 def combine_features(
     ablation: str,
-    tfidf_mat: sp.csr_matrix | None,
+    text_mat: sp.csr_matrix | np.ndarray | None,
     meta_mat: np.ndarray,
     *,
     scaler_spec: dict[str, Any] | None = None,
 ) -> sp.csr_matrix:
-    """Combine text and/or metadata features for a given ablation mode."""
+    """Combine text and/or metadata features for a given ablation mode.
+
+    ``text_mat`` may be a sparse TF-IDF matrix, a dense ndarray (e.g. SVD
+    components from :func:`apply_svd_from_json`), or ``None``.
+    """
     meta = np.asarray(meta_mat, dtype=np.float32)
     if scaler_spec is not None:
         mean = np.asarray(scaler_spec["mean"], dtype=np.float32)
@@ -307,12 +311,98 @@ def combine_features(
 
     if ablation == "metadata_only":
         return sp.csr_matrix(meta, dtype=np.float32)
+
+    text: sp.csr_matrix | None = None
+    if text_mat is not None:
+        if sp.issparse(text_mat):
+            text = text_mat.astype(np.float32).tocsr()
+        else:
+            arr = np.asarray(text_mat, dtype=np.float32)
+            if arr.ndim == 2 and arr.shape[1] > 0 and arr.shape[0] == meta.shape[0]:
+                text = sp.csr_matrix(arr)
+
     if ablation == "km_text_only":
-        if tfidf_mat is None:
-            raise ValueError("tfidf_mat required for km_text_only ablation")
-        return tfidf_mat.astype(np.float32).tocsr()
+        if text is None:
+            return sp.csr_matrix(meta, dtype=np.float32)  # degenerate: no text features available
+        return text.astype(np.float32).tocsr()
     if ablation == "km_plus_metadata":
-        if tfidf_mat is None:
-            raise ValueError("tfidf_mat required for km_plus_metadata ablation")
-        return sp.hstack([tfidf_mat.astype(np.float32), sp.csr_matrix(meta, dtype=np.float32)], format="csr")
+        if text is None:
+            return sp.csr_matrix(meta, dtype=np.float32)
+        return sp.hstack([text, sp.csr_matrix(meta, dtype=np.float32)], format="csr")
     raise ValueError(f"Unknown ablation mode: {ablation}")
+
+
+def export_svd_params(svd: Any, out_path: str | Path) -> dict[str, Any]:
+    """Export a fitted sklearn ``TruncatedSVD`` (paired with L2 Normalizer) to pure JSON."""
+    payload = {
+        "n_components": int(svd.n_components),
+        "n_features": int(svd.n_features_in_),
+        "components": np.asarray(svd.components_, dtype=np.float64).tolist(),
+        "explained_variance": [float(x) for x in svd.explained_variance_.tolist()],
+        "norm": "l2",
+    }
+    path = Path(out_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        json.dump(payload, fh, sort_keys=True)
+    return payload
+
+
+def apply_svd_from_json(tfidf_mat: sp.csr_matrix, svd_spec: dict[str, Any]) -> np.ndarray:
+    """Apply exported ``TruncatedSVD`` + L2 ``Normalizer`` to a sparse TF-IDF matrix.
+
+    ``TruncatedSVD`` does not center its input; ``transform(X) == X @ components_.T``.
+    Returns a dense float32 array ``(N, n_components)`` matching sklearn parity.
+    """
+    n_components = int(svd_spec["n_components"])
+    n_feat = int(svd_spec["n_features"])
+    if n_components == 0 or tfidf_mat.shape[0] == 0:
+        return np.zeros((tfidf_mat.shape[0], n_components), dtype=np.float32)
+    components = np.asarray(svd_spec["components"], dtype=np.float64)
+    if components.shape != (n_components, n_feat):
+        raise ValueError(f"SVD components shape {components.shape} != ({n_components}, {n_feat})")
+    if tfidf_mat.shape[1] != n_feat:
+        raise ValueError(f"TF-IDF width {tfidf_mat.shape[1]} != SVD n_features {n_feat}")
+    svd_feats = np.asarray(tfidf_mat.astype(np.float64) @ components.T, dtype=np.float64)
+    if svd_spec.get("norm", "l2") == "l2":
+        norms = np.linalg.norm(svd_feats, axis=1, keepdims=True)
+        norms = np.where(norms == 0.0, 1.0, norms)
+        svd_feats = svd_feats / norms
+    return svd_feats.astype(np.float32)
+
+
+def apply_platt_calibration(
+    proba: np.ndarray,
+    cal_spec: dict[str, Any] | list[dict[str, float]],
+) -> np.ndarray:
+    """Apply per-class Platt sigmoid calibration in logit space (zero train/infer skew)."""
+    arr = np.asarray(proba, dtype=np.float64)
+    if arr.shape[0] == 0:
+        return arr.astype(np.float32)
+    if isinstance(cal_spec, dict):
+        params = cal_spec["params"]
+        method = str(cal_spec.get("method", "platt_logit_sigmoid_per_class"))
+    else:
+        params = cal_spec
+        method = "platt_logit_sigmoid_per_class"
+
+    if len(params) != arr.shape[1]:
+        raise ValueError(f"Calibration params length ({len(params)}) != proba classes ({arr.shape[1]})")
+
+    cal = np.empty_like(arr, dtype=np.float64)
+    if method == "platt_logit_sigmoid_per_class":
+        clipped = np.clip(arr, 1e-6, 1.0 - 1e-6)
+        logits = np.log(clipped / (1.0 - clipped))
+        for i, p in enumerate(params):
+            z = np.clip(float(p["coef"]) * logits[:, i] + float(p["intercept"]), -30.0, 30.0)
+            cal[:, i] = 1.0 / (1.0 + np.exp(-z))
+    elif method == "platt_sigmoid_per_class":
+        for i, p in enumerate(params):
+            z = np.clip(float(p["coef"]) * arr[:, i] + float(p["intercept"]), -30.0, 30.0)
+            cal[:, i] = 1.0 / (1.0 + np.exp(-z))
+    else:
+        raise ValueError(f"Unsupported calibration method: {method}")
+
+    row_sums = cal.sum(axis=1, keepdims=True)
+    row_sums = np.where(row_sums == 0.0, 1.0, row_sums)
+    return (cal / row_sums).astype(np.float32)

@@ -93,6 +93,11 @@ def _bootstrap_package() -> Path:
         src_dir = str(local_pkg / "src")
         if src_dir not in sys.path:
             sys.path.insert(0, src_dir)
+        git_commit_file = local_pkg / "git_commit.txt"
+        if git_commit_file.is_file():
+            commit_val = git_commit_file.read_text(encoding="utf-8").strip()
+            if commit_val and commit_val.lower() != "unknown":
+                os.environ["DDL_GIT_COMMIT"] = commit_val
         importlib.invalidate_caches()
         return local_pkg / "config" / "experiment.yaml"
 
@@ -130,7 +135,7 @@ def _build_enron_records(
 ) -> tuple[list[dict[str, Any]], dict[str, str], list[dict[str, Any]]]:
     from dark_data_lab.dataset_split import (
         classify_enron_folder,
-        enron_extension_for_id,
+        enron_extension_for_body,
         format_enron_bytes,
         parse_enron_message,
         sha256_bytes,
@@ -164,14 +169,17 @@ def _build_enron_records(
                 subtype = "rot_duplicate"
             if counts[label] >= per_class_cap:
                 continue
-            # Spread selection across the entire CSV rather than taking only early mailboxes.
-            if _hash_pick(f"enron:{row_idx}", seed) % 10 >= 4 and counts[label] < per_class_cap:
+            # Keep authentic cross-mailbox duplicates unconditionally; stride only unique rows
+            # to spread across all mailboxes without discarding real duplicate groups.
+            if not is_dup and _hash_pick(f"enron:{row_idx}", seed) % 10 >= 8:
                 continue
 
             seen_body_hash.setdefault(body_key, f"enron_{row_idx}")
             file_id = f"enron_{row_idx}"
-            ext = enron_extension_for_id(file_id)
+            ext = enron_extension_for_body(body_key)
             payload = format_enron_bytes(raw_msg, ext)
+            if not payload:
+                continue
             digest = sha256_bytes(payload)
             counts[label] += 1
 
@@ -194,7 +202,10 @@ def _build_enron_records(
                     "_subject_norm": parsed["subject_norm"],
                 }
             )
-            texts[file_id] = extract_text_from_bytes(payload, ext, read_window_bytes=read_window_bytes)
+            # Hash-sample text extraction uniformly across all mailboxes (no alphabetical skew)
+            # while bounding RAM usage cleanly for Kaggle CPU workers.
+            if _hash_pick(f"enron_txt:{file_id}", seed) % 10 < 4:
+                texts[file_id] = extract_text_from_bytes(payload, ext, read_window_bytes=read_window_bytes)
             locators.append(
                 {
                     "file_id": file_id,
@@ -223,6 +234,7 @@ def _build_zanbil_records(
     *,
     max_lines: int,
     max_segments: int,
+    max_sample_lines: int,
     history_fraction: float,
     read_window_bytes: int,
     seed: int,
@@ -284,7 +296,7 @@ def _build_zanbil_records(
                         entry["first_ts"] = ts
                     if ts > entry["last_hist_ts"]:
                         entry["last_hist_ts"] = ts
-                    if len(entry["samples"]) < 12:
+                    if len(entry["samples"]) < max_sample_lines:
                         entry["samples"].append(line.strip())
             else:
                 entry = stats.get(key)
@@ -381,7 +393,7 @@ def _build_arxiv_records(
     papers: list[dict[str, Any]] = []
     max_ts_seen = 0.0
     # Deterministic uniform hash sampling across the full 2007-2026 snapshot.
-    sample_threshold = 45_000_000  # ~1.05% of 2^32 across modern multi-version papers
+    sample_threshold = 160_000_000  # ~3.7% of 2^32 across modern multi-version papers
     with meta_json.open("r", encoding="utf-8", errors="ignore") as fh:
         for line in fh:
             if len(papers) >= max_papers:
@@ -429,8 +441,9 @@ def _build_arxiv_records(
             )
             ver = str(v_entry.get("version", f"v{idx0 + 1}")).strip()
             file_id = f"arxiv_{pid.replace('.', '_')}_{ver}"
-            h = _hash_pick(file_id, seed) % 10
-            ext_pref = ".pdf" if h < 4 else (".tex" if h < 7 else ".json")
+            # Key ext preference by paper ID so v1 and v_latest keep matched formats on disk.
+            h = _hash_pick(f"arxiv_ext:{pid}", seed) % 10
+            ext_pref = ".pdf" if h < 6 else (".tex" if h < 8 else ".json")
             url = build_arxiv_pdf_url(pid, ver, gcs_base)
             candidates.append(
                 {
@@ -535,6 +548,7 @@ def main() -> int:
     from dark_data_lab.dataset_split import (
         audit_manifest_overlap,
         build_manifest_df,
+        recompute_is_duplicate,
         split_temporal_manifest,
     )
     from dark_data_lab.km_train import run_training
@@ -570,6 +584,7 @@ def main() -> int:
         access_log,
         max_lines=lim.max_zanbil_lines,
         max_segments=lim.max_zanbil_segments,
+        max_sample_lines=lim.zanbil_max_sample_lines,
         history_fraction=cfg.corpus.zanbil_history_fraction,
         read_window_bytes=read_win,
         seed=seed,
@@ -592,15 +607,17 @@ def main() -> int:
     all_texts.update(ax_txt)
     all_locators.extend(ax_loc)
 
-    manifest_df = build_manifest_df(all_records)
+    manifest_df = recompute_is_duplicate(build_manifest_df(all_records))
     audit_all = audit_manifest_overlap(manifest_df)
     split = split_temporal_manifest(manifest_df, quantile=cfg.corpus.t_split_quantile)
-    audit_train = audit_manifest_overlap(split.train_df)
-    audit_test = audit_manifest_overlap(split.test_df)
+    train_df_clean = recompute_is_duplicate(split.train_df)
+    test_df_clean = recompute_is_duplicate(split.test_df)
+    audit_train = audit_manifest_overlap(train_df_clean)
+    audit_test = audit_manifest_overlap(test_df_clean)
 
     # Save held-out test manifest & locators ONLY (never put training rows in test_manifest!).
-    split.test_df.to_parquet(WORK_DIR / "test_manifest.parquet", index=False)
-    test_ids = set(split.test_df["file_id"])
+    test_df_clean.to_parquet(WORK_DIR / "test_manifest.parquet", index=False)
+    test_ids = set(test_df_clean["file_id"])
     test_loc_df = pd.DataFrame([loc for loc in all_locators if loc["file_id"] in test_ids])
     test_loc_df.to_parquet(WORK_DIR / "test_locators.parquet", index=False)
 
@@ -608,18 +625,19 @@ def main() -> int:
         "t_split_per_source": split.t_split_per_source,
         "ref_ts_per_source": split.ref_ts_per_source,
         "cross_split_organic_duplicates": split.cross_split_organic_duplicates,
-        "n_train": int(len(split.train_df)),
-        "n_test": int(len(split.test_df)),
+        "n_train": int(len(train_df_clean)),
+        "n_test": int(len(test_df_clean)),
     }
     with (WORK_DIR / "split_meta.json").open("w", encoding="utf-8") as fh:
         json.dump(split_meta, fh, indent=2)
     with (results_out / "dataset_audit.json").open("w", encoding="utf-8") as fh:
         json.dump({"all": audit_all, "train": audit_train, "test": audit_test, "split": split_meta}, fh, indent=2)
 
-    train_texts = [all_texts[fid] for fid in split.train_df["file_id"].tolist()]
+    train_with_text = train_df_clean[train_df_clean["file_id"].isin(all_texts)].reset_index(drop=True)
+    train_texts = [all_texts[fid] for fid in train_with_text["file_id"].tolist()]
     out = run_training(
         cfg=cfg,
-        train_df=split.train_df,
+        train_df=train_with_text,
         texts=train_texts,
         ref_ts_per_source=split.ref_ts_per_source,
         t_split_per_source=split.t_split_per_source,

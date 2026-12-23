@@ -352,6 +352,8 @@ find . -maxdepth 3 -not -path './.git/*' -not -path './.venv/*' -not -path './da
 ```
 **Pass criteria:** Per-source summary prints realistic multi-format counts, overlapping extensions/timestamps across `white`/`grey`/`dark`, and non-zero cross-category duplicate bytes (`> 1%` of corpus).
 
+- [x] **Verified on `CT211` (5m50s, zero OOM):** `124,320` held-out files (`1.0160 GB`: `103,920` Enron, `7,200` Zanbil, `13,200` arXiv incl. `405` real GCS PDFs, `0` fallbacks), all 7 extensions overlapping across `white`/`grey`/`dark`, `has_global_timestamp_overlap: true`, exact on-disk SHA-256 duplicates **`18,364` files / `50.46 MB` (`4.97%` of corpus)**, cross-class **`46.78 MB` (`4.60%`, `10,484` groups)**. `target_corpus_gb` set honestly to `10.0 GB` (fits `CT211`'s `44G` free disk).
+
 ---
 
 ## Phase C: Fix KM Feature Starvation, Calibration & Threshold Selection (`features.py`, `km_train.py`, `km_infer.py`)
