@@ -75,6 +75,7 @@ results/rot_files.txt
 !models/artifact_meta.json
 !results/tables/*.tex
 !results/figures/*.pdf
+!results/final_summary.json
 
 # Corpus build intermediates (regenerable; the liveness cache is large and
 # only exists to make the probe resumable)

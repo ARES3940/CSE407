@@ -283,3 +283,161 @@ ls -lh results/tables/*.tex results/figures/*.pdf
 - [x] White-file False Deletion Rate (FDR) is explicitly reported and bounded (`0.04% ± 0.02%` << `1%` at `θ = 0.80`).
 - [x] Cold-migrated files incur `R_c = 1` residual carbon, and **both** Kaggle CodeCarbon $C_{\text{train}}$ and measured on-prem $C_{\text{infer}}$ + migration energy overhead are subtracted to report true **Net Carbon Saved** and **break-even TB scale** (`~0.000061 TB` / `61 MB`).
 - [x] Every table and figure is reproducibly generated from `results_analysis.py` with zero manual copy-paste edits, and `CT201` (`banfn-web`) remains completely untouched.
+
+---
+
+# v2.1 Clean-State Purge & Scientific Bug-Fix Plan (Phases A–E)
+
+> **Execution Host Confirmation:** Verified running directly on Proxmox host **`gtax`** (`Linux gtax 7.0.14-6-pve`, `vmbr0: 192.168.0.136/24`, `wlp3s0: 192.168.0.133/24`) — **NOT** the CachyOS client (`192.168.0.160`). Shutting down `192.168.0.160` will not interrupt `gtax` or `CT211`–`CT214`. Long-running Phase B/C/E jobs execute detached on `gtax` / Kaggle cloud (`setsid`/`nohup` logs persisted on `gtax`).
+
+## Objective (v2.1)
+Bring `refactor/publication-v2` to a completely clean, peer-reviewable state by:
+1. Purging leftover legacy files (`results/corpus_actual.json`, `results/fetch_manifest.json`, obsolete `requirements.txt`, stale `AGENTS.md`, stale v2.0 outputs, and reviewing `stash@{0}`).
+2. Fixing the corpus scale discrepancy (`0.6139 GB` / `9,001` held-out files vs target multi-GB scale) and separating/fixing cross-directory deduplication (`P1 == P2 == 443.5111 MB` total freed).
+3. Fixing sparse TF-IDF feature starvation in `km_train.py` (`3,000` sparse TF-IDF + `5` meta → `32` TruncatedSVD + `5` standardized meta), regularizing LightGBM, adding probability calibration (`CalibratedClassifierCV`), and selecting `theta_high` / `theta_mid` dynamically on the validation Pareto curve (`White FDR <= 1.0%`, `Salvageable FDR <= 1.0%`, `White Cold-FPR <= 5.0%`).
+4. Fixing three critical bugs in `rq3_experiment.py` (and matching `power_model.py` / `km_infer.py` updates):
+   - Per-source TTL reference clocks (`ref_ts_per_source`, removing global `full_df["created_ts"].max()`).
+   - Removing oracle `ground_truth_label` leakage from `_keeper_priority()` for non-oracle policies (`P2`, `P3`, `P4`).
+   - Full 4-tier (`white`, `grey`, `dark`, `cold`) carbon & false-cold-migration accounting (passing **all** `bytes_cold_migrated`, not just `dark_bytes_cold`, to `compute_net_carbon()`).
+5. Re-running the full `CT211`–`CT214` Proxmox pipeline (6 paired seeds × 5 policies), regenerating all LaTeX tables and PDF figures, syncing docs, and committing a clean branch.
+
+## Non-Negotiable Rules (v2.1)
+1. **One Phase Per Turn:** Execute only one Phase (`A` → `E`) per turn; stop at each Verification Gate.
+2. **Host Safety:** **Never** touch, snapshot, rollback, start, stop, or modify `CT201` (`banfn-web`). Lab work uses `CT211`–`CT214` exclusively.
+3. **Zero Hardcoding & Zero Blobs:** All parameters live in `config/experiment.yaml`. Never commit raw datasets, `/mnt/datastore`, `*.parquet`, `*.onnx`, `*.joblib`, `*.pkl`, or `.kaggle/`.
+4. **Honest Documentation:** Report the exact materialized `/mnt/datastore` size and metrics in `config/experiment.yaml`, `README.md`, and `docs/`.
+
+---
+
+## Phase A: Repository Audit & Clean-State Purge
+
+### A.1 Inventory & Remove Legacy / Unnecessary Artifacts
+- [x] Inspect `git status`, `git stash list` (contents of `stash@{0}`), and full file tree.
+- [x] Remove legacy files still verified present in the repo:
+  - Legacy Common Crawl / LogHub results: `results/corpus_actual.json`, `results/fetch_manifest.json`.
+  - Obsolete flat dependency file: `requirements.txt` (superseded by `pyproject.toml`).
+  - Update stale `AGENTS.md` to match Hybrid v2.1 (`CT211`–`CT214`, `experiment.yaml`, calibrated power model, `pytest`, `CT201` guardrail).
+  - Confirm no legacy loose scripts remain (`scripts/generate_data.py`, `km_classifier.py`, etc. already removed in `c4ebc00`).
+- [x] Purge stale v2.0 intermediate outputs in `results/` (`rq3_runs/`, `rq3_runs.json`, `final_summary.json`, `tables/*.tex`, `figures/*.pdf`, `inference_metrics.json`, `heldout_corpus_summary.json`, `classification_benchmark.json`, `dataset_audit.json`, `split_meta.json`, `classification_results.parquet`, `test_manifest.parquet`, `test_locators.parquet`) before Phase B–E regenerate a synchronized v2.1 set.
+- [ ] Inspect `stash@{0}` contents; drop only after confirming nothing needed is trapped inside (24-file stat reported in Phase A output; awaiting confirmation to drop).
+- [x] Confirm `.gitignore` ignores `.venv/`, `data/`, `*.parquet`, `*.onnx`, `*.joblib`, `*.pkl`, `.kaggle/`, `__pycache__/`, `*.egg-info/`, `.pytest_cache/`, while tracking `models/artifact_meta.json`, `results/tables/*.tex`, `results/figures/*.pdf`, and `results/final_summary.json`.
+
+### A.2 Diagnostic Readout (Before Fixing Code)
+- [x] Print exact per-source file counts, total MB/GB, and duplicate byte counts (`is_duplicate == True`, plus cross-class SHA-256 overlaps) from `CT211:/mnt/datastore/manifest.parquet`.
+- [x] Document exact causes of (a) `0.6139 GB` / `9,001` held-out files (`max_enron_records: 9000`, `max_zanbil_segments: 9000`, `max_arxiv_papers: 6000`, `--dry-run-small 1` `max_pdfs=400`) and (b) `P1 == P2 == 443.5111 MB` total freed (`0.60 MB` dedup + `442.91 MB` del, all `> 5 yr` old, plus `results_analysis.py` combining dedup + deleted).
+
+### Phase A Verification Gate
+```bash
+git status -s
+find . -maxdepth 3 -not -path './.git/*' -not -path './.venv/*' -not -path './data/*' | sort
+```
+**Pass criteria:** Zero legacy files/results remain; `stash@{0}` reviewed; exact diagnostic numbers printed.
+
+---
+
+## Phase B: Fix Corpus Scale & Cross-Directory Deduplication (`dataset_split.py` & `ingest_corpus.py`)
+
+### B.1 Fix Corpus Scale & Duplicate Representation
+- [ ] Raise artificial sampling caps in `config/experiment.yaml` (`kaggle.train_limits`) and remove low caps in `ingest_corpus.py` so `CT211:/mnt/datastore` materializes a genuine multi-GB real held-out corpus (target set honestly per available `CT211` disk: currently `44G` free with `10.75G` raw cache; optional `pct resize 211 rootfs +40G` on `local-lvm` which has `713 GiB` free if targeting full `25 GB`).
+- [ ] Preserve authentic cross-mailbox / cross-directory duplicates across `white`/`grey`/`dark` in both train/test handling (do not pre-deduplicate during ingestion).
+- [ ] Ensure `bytes_deduplicated` is reported separately from `bytes_deleted` in `rq3_experiment.py` and `results_analysis.py` (and both count toward total hot-storage freed).
+
+### B.2 Preserve Per-Source Evaluation Epochs
+- [ ] Ensure `dataset_split.py` writes `t_split_per_source` and `ref_ts_per_source` cleanly into split metadata and `models/artifact_meta.json`.
+- [ ] Confirm `ingest_corpus.py` applies authentic `os.utime()` and stores `source_dataset`, `created_ts`, `last_access_ts` for every materialized file.
+
+### Phase B Verification Gate
+```bash
+.venv/bin/python -m dark_data_lab.ingest_corpus --config config/experiment.yaml --dry-run-small 1
+```
+**Pass criteria:** Per-source summary prints realistic multi-format counts, overlapping extensions/timestamps across `white`/`grey`/`dark`, and non-zero cross-category duplicate bytes (`> 1%` of corpus).
+
+---
+
+## Phase C: Fix KM Feature Starvation, Calibration & Threshold Selection (`features.py`, `km_train.py`, `km_infer.py`)
+
+### C.1 Eliminate Sparse-Feature Starvation in KM + Metadata
+- [ ] Inside each training fold (zero test leakage): fit `TfidfVectorizer(max_features=3000, ngram_range=(1, 2), sublinear_tf=True)` → `TruncatedSVD(n_components=32, random_state=seed)` → `Normalizer()`.
+- [ ] Combine the 32 dense KM text components with the 5 standardized metadata features (`37` balanced dense features total) for `RandomForestClassifier`, `LGBMClassifier`, and `LogisticRegression`.
+- [ ] Regularize `LGBMClassifier` (`min_child_samples=50`, `colsample_bytree=0.8`, `subsample=0.8`, `reg_lambda=1.0`, `num_leaves=31`) to stabilize chronological fold variance.
+- [ ] Export SVD + normalizer + scaler parameters cleanly as JSON/numpy (`svd_components.npz` or JSON + SHA-256) and update `km_infer.py` for zero-skew parity.
+- [ ] Keep all 3 ablations (`metadata_only`, `km_text_only`, `km_plus_metadata`) × 3 models across 5 expanding chronological folds.
+
+### C.2 Probability Calibration & Validation-Selected Operating Threshold
+- [ ] Calibrate predicted probabilities on an inner chronological validation slice (`CalibratedClassifierCV` with `sigmoid` or `isotonic`, strictly inside `ts < T_split`; never touch held-out test data).
+- [ ] Sweep `theta` over `[0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95]` on chronological validation predictions:
+  - `chosen_theta_high`: lowest `theta` with `White FDR <= 1.0%` and `Salvageable FDR <= 1.0%`, maximizing Dark ROT recall.
+  - `chosen_theta_mid`: cold-archival threshold achieving `White Cold-FPR <= 5.0%`.
+- [ ] Record both selected thresholds and full validation Pareto curve in `models/artifact_meta.json` and `results/classification_benchmark.json`.
+
+### C.3 Re-Train on Kaggle (CodeCarbon) & Export Verified Frozen Artifact
+- [ ] Export winning calibrated pipeline to ONNX (or ONNX classifier + SHA-256-verified preprocessing artifact if TF-IDF/SVD split is cleaner), asserting `max|p_native - p_exported| < 1e-5`.
+- [ ] Stamp exact `git_commit` (not `"unknown"`) into `models/artifact_meta.json` (pass commit hash to Kaggle or verify & stamp on pull).
+- [ ] Update `ahmedtashin/dark-data-lab-src-v2`, run Kaggle kernel via `kaggle kernels push -p kaggle/`, and pull via `scripts/pull_kaggle_artifact.sh`.
+
+### Phase C Verification Gate
+```bash
+.venv/bin/pytest -v tests/test_leakage.py
+kaggle kernels push -p kaggle/
+bash scripts/pull_kaggle_artifact.sh --config config/experiment.yaml
+```
+**Pass criteria:** `KM + Metadata` no longer collapses in RF and shows controlled variance; calibrated `dark_recall_at_theta_high` rises substantially above `1.92%` with `fdr_white_at_theta_high <= 1.0%`; ONNX/artifact parity `< 1e-5`, `codecarbon.emissions_kg_co2 > 0`, and non-`"unknown"` `git_commit`.
+
+---
+
+## Phase D: Fix `rq3_experiment.py` (Per-Source Clock, Zero Dedup Leakage & Full Cold Accounting)
+
+### D.1 Fix Per-Source TTL Reference Clock (CRITICAL)
+- [ ] Remove global `eff_ref_ts = float(full_df["created_ts"].max())`.
+- [ ] Load `ref_ts_per_source` from `models/artifact_meta.json` (fallback: `full_df.groupby("source_dataset")["created_ts"].max()`), computing `ttl_del_cutoff[src]` and `ttl_cold_cutoff[src]` **per `source_dataset`**.
+- [ ] Apply per-source cutoffs consistently across `P1_ttl5`, `P2_ttl5_dedup`, `P3_ttl3_cold_noml`, and `P4_ml_dedup_cold`'s `mtime < ttl_cold_cutoff[src]` fallback.
+
+### D.2 Remove Oracle Label Leakage from Deduplication
+- [ ] In `_keeper_priority()`, **remove `ground_truth_label`** for all non-oracle policies (`P2`, `P3`, `P4`).
+- [ ] Rank duplicate keepers strictly by observable metadata: `(int(row["history_access_count"]), float(row["last_access_ts"]), float(row["created_ts"]), str(row["file_id"]))`.
+- [ ] Restrict `ground_truth_label` inspection strictly to `P5_oracle`.
+
+### D.3 Fix Cold-Migration Accounting & Track False Cold Migrations
+- [ ] Track and log: `false_cold_white_count`, `false_cold_white_bytes`, `white_cold_fpr_count_pct`, `white_cold_fpr_bytes_pct`, `false_cold_grey_bytes`.
+- [ ] Pass **all** `bytes_cold_migrated / 1e9` (not just `dark_bytes_cold / 1e9`) into `compute_net_carbon()` so misclassified white/grey files moved to `CT214` honestly incur `R_c = 1` residual carbon.
+- [ ] Extend `power_model.py` (`compute_net_carbon` or companion helper) to track baseline and post-policy volumes across **all four tiers** (`white`, `grey`, `dark`, `cold`) and report both raw net CO₂ and safety-violation flags.
+
+### D.4 Regression Unit Tests (`tests/test_leakage.py` & `tests/test_rq3.py`)
+- [ ] Assert `_keeper_priority` is invariant when `ground_truth_label` flips between `"white"` and `"dark"` (non-oracle mode).
+- [ ] Assert per-source TTL reference clocks prevent recent Enron (`2002`) and Zanbil (`2019`) `white` files from expiring when mixed with `2026` arXiv files.
+- [ ] Assert moving a `white` file to cold storage increments `false_cold_white_count`, `white_cold_fpr_count_pct`, and `cold_residual_co2_kg_yr`.
+
+### Phase D Verification Gate
+```bash
+.venv/bin/pytest -v tests/test_power_model.py tests/test_leakage.py tests/test_rq3.py
+```
+**Pass criteria:** All unit and regression tests pass with zero warnings on local assertions.
+
+---
+
+## Phase E: Full `CT211`–`CT214` Re-Run, Publication Artifacts & Clean Commit
+
+### E.1 Execute Full Reproducible Experiment (Detached on `gtax`)
+- [ ] Materialize the full held-out test corpus on `CT211:/mnt/datastore` and snapshot `pct snapshot 211 pre_rq3_clean`.
+- [ ] Run `km_infer.py` on `CT213` (RO copy) with host Intel RAPL bracketing; log held-out metrics (`accuracy`, `f1_macro`, `dark_pr_auc`, `dark_recall_at_theta_high`, `fdr_white_at_theta_high`, `energy_joules_per_1k_files`).
+- [ ] Run `setsid bash scripts/run_pipeline.sh --config config/experiment.yaml --mode full </dev/null >/var/log/ddl_v21_pipeline.log 2>&1 &` on `gtax` (6 paired seeds × 5 policies, `pct rollback 211 pre_rq3_clean`, `CT214` cleanup, host cache flush, live `CT212` scrape check).
+- [ ] Re-run `multi_org_simulation.py` and `results_analysis.py`.
+
+### E.2 Verify Updated Publication Tables, Figures & Docs
+- [ ] Update `results_analysis.py` so `table_rq3_policies.tex` reports: `Dedup (MB)`, `Deleted (MB)`, `Cold Migrated (MB)`, `White FDR (%)`, `White Cold-FPR (%)`, `Salvageable Deleted`, `Net CO₂ Saved (kg/yr)`, `Break-Even Scale`, and two-sided Wilcoxon `p`-values (`n = 6`).
+- [ ] Regenerate all 3 `.tex` tables and 4 `.pdf` figures cleanly from v2.1 outputs.
+- [ ] Sync `README.md`, `AGENTS.md`, `docs/architecture.md`, and `docs/methodology.md` verbatim with `results/final_summary.json`.
+- [ ] Confirm `CT201` (`banfn-web`) was never referenced or modified.
+
+### Phase E Verification Gate (Final Commit Sign-Off)
+```bash
+.venv/bin/pytest -v
+git status -s
+ls -lh results/final_summary.json results/tables/*.tex results/figures/*.pdf
+```
+**Final sign-off criteria before committing `refactor/publication-v2`:**
+- [ ] Zero legacy/untracked clutter; no committed `.parquet`, `.onnx`, or raw data blobs.
+- [ ] `P1`–`P3` show realistic, non-strawman `White FDR` under per-source TTL clocks.
+- [ ] `P2_ttl5_dedup` shows genuine cross-directory deduplication without reading `ground_truth_label`.
+- [ ] `P4_ml_dedup_cold` achieves substantial ROT recall (far above `1.92%`), keeps `White FDR <= 1.0%` and low `White Cold-FPR`, and reports honest net carbon after subtracting `R_c = 1` cold residual (all moved bytes), Kaggle CodeCarbon $C_{\text{train}}$, and Proxmox Intel RAPL $C_{\text{infer}}$ + migration energy.
+- [ ] Reported corpus scale in `README.md` matches actual materialized `/mnt/datastore` bytes in `final_summary.json`.
