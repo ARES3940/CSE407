@@ -128,7 +128,9 @@ def materialize_corpus(
     if dry_run_small_gb is not None:
         target_bytes = int(dry_run_small_gb * 1000**3)
         # Estimate ~0.9 MB average arXiv PDF size so quick mode stays bounded safely within budget.
-        max_pdfs = max(30, min(400, int((target_bytes * 0.85) / 900_000)))
+        # Bounded by target_bytes (and the config cap); the arbitrary 400-PDF ceiling is removed so a
+        # larger quick slice can be materialized when the datastore budget allows.
+        max_pdfs = max(30, min(lim.max_test_arxiv_pdfs_full, int((target_bytes * 0.85) / 900_000)))
         work_df = _select_stratified_subset(test_df, max_pdf_count=max_pdfs, seed=cfg.experiment.seeds[0])
     else:
         target_bytes = int(cfg.corpus.target_corpus_gb * 1000**3)

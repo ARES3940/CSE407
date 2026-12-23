@@ -90,9 +90,9 @@ def _write_rq3_table(summary: dict[str, Any], out_path: Path) -> None:
         r"\caption{RQ3 Fair Policy Comparison (6 paired seeds, Mean $\pm$ SD, net of $R_c=1$, $C_{\text{train}}$, and $C_{\text{infer}}$).}",
         r"\label{tab:rq3_policies}",
         r"\resizebox{\textwidth}{!}{%",
-        r"\begin{tabular}{lccccccc}",
+        r"\begin{tabular}{lcccccccc}",
         r"\toprule",
-        r"Policy & Freed/Del (MB) & Cold (MB) & White FDR (\%) & Salv. Del & Net CO$_2$ Saved (kg/yr) & $p$ vs P4 (CO$_2$) & $p$ vs P4 (FDR) \\",
+        r"Policy & Dedup (MB) & Deleted (MB) & Cold Migrated (MB) & White FDR (\%) & Salv. Del & Net CO$_2$ Saved (kg/yr) & $p$ vs P4 (CO$_2$) & $p$ vs P4 (FDR) \\",
         r"\midrule",
     ]
     tests = summary["wilcoxon_tests"]
@@ -106,7 +106,8 @@ def _write_rq3_table(summary: dict[str, Any], out_path: Path) -> None:
             p_fdr = f"{tests['white_fdr_count_pct'][k]['p_value_two_sided']:.4f}"
         lines.append(
             f"{_latex_escape(POLICY_SHORT[p])} & "
-            f"{s['freed_mb_mean']:.1f} $\\pm$ {s['freed_mb_std']:.1f} & "
+            f"{s['dedup_mb_mean']:.1f} $\\pm$ {s['dedup_mb_std']:.1f} & "
+            f"{s['deleted_mb_mean']:.1f} $\\pm$ {s['deleted_mb_std']:.1f} & "
             f"{s['cold_mb_mean']:.1f} $\\pm$ {s['cold_mb_std']:.1f} & "
             f"{s['white_fdr_pct_mean']:.2f} $\\pm$ {s['white_fdr_pct_std']:.2f} & "
             f"{s['salvageable_del_mean']:.1f} & "
@@ -268,7 +269,9 @@ def run_analysis(cfg: ExperimentConfig) -> dict[str, Any]:
 
     for p in POLICIES:
         rows = by_policy[p]
-        freed_mb = np.array([(r["bytes_deduplicated"] + r["bytes_deleted"]) / 1e6 for r in rows], dtype=np.float64)
+        dedup_mb = np.array([r["bytes_deduplicated"] / 1e6 for r in rows], dtype=np.float64)
+        deleted_mb = np.array([r["bytes_deleted"] / 1e6 for r in rows], dtype=np.float64)
+        freed_mb = dedup_mb + deleted_mb  # total hot-storage freed (dedup + delete)
         cold_mb = np.array([r["bytes_cold_migrated"] / 1e6 for r in rows], dtype=np.float64)
         fdr_pct = np.array([r["white_fdr_count_pct"] for r in rows], dtype=np.float64)
         salv_del = np.array([r["false_deletions_salvageable_count"] for r in rows], dtype=np.float64)
@@ -283,6 +286,10 @@ def run_analysis(cfg: ExperimentConfig) -> dict[str, Any]:
         arrays_fdr[p] = fdr_pct
         policy_summary[p] = {
             "n_runs": len(rows),
+            "dedup_mb_mean": round(float(dedup_mb.mean()), 4),
+            "dedup_mb_std": round(float(dedup_mb.std(ddof=1)) if len(rows) > 1 else 0.0, 4),
+            "deleted_mb_mean": round(float(deleted_mb.mean()), 4),
+            "deleted_mb_std": round(float(deleted_mb.std(ddof=1)) if len(rows) > 1 else 0.0, 4),
             "freed_mb_mean": round(float(freed_mb.mean()), 4),
             "freed_mb_std": round(float(freed_mb.std(ddof=1)) if len(rows) > 1 else 0.0, 4),
             "cold_mb_mean": round(float(cold_mb.mean()), 4),

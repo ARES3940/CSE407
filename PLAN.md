@@ -338,13 +338,13 @@ find . -maxdepth 3 -not -path './.git/*' -not -path './.venv/*' -not -path './da
 ## Phase B: Fix Corpus Scale & Cross-Directory Deduplication (`dataset_split.py` & `ingest_corpus.py`)
 
 ### B.1 Fix Corpus Scale & Duplicate Representation
-- [ ] Raise artificial sampling caps in `config/experiment.yaml` (`kaggle.train_limits`) and remove low caps in `ingest_corpus.py` so `CT211:/mnt/datastore` materializes a genuine multi-GB real held-out corpus (target set honestly per available `CT211` disk: currently `44G` free with `10.75G` raw cache; optional `pct resize 211 rootfs +40G` on `local-lvm` which has `713 GiB` free if targeting full `25 GB`).
-- [ ] Preserve authentic cross-mailbox / cross-directory duplicates across `white`/`grey`/`dark` in both train/test handling (do not pre-deduplicate during ingestion).
-- [ ] Ensure `bytes_deduplicated` is reported separately from `bytes_deleted` in `rq3_experiment.py` and `results_analysis.py` (and both count toward total hot-storage freed).
+- [x] Raise artificial sampling caps in `config/experiment.yaml` (`kaggle.train_limits`) and remove low caps in `ingest_corpus.py` so `CT211:/mnt/datastore` materializes a genuine multi-GB real held-out corpus (target set honestly per available `CT211` disk: currently `44G` free with `10.75G` raw cache; optional `pct resize 211 rootfs +40G` on `local-lvm` which has `713 GiB` free if targeting full `25 GB`).
+- [x] Preserve authentic cross-mailbox / cross-directory duplicates across `white`/`grey`/`dark` in both train/test handling (no pre-deduplication during ingestion; `is_duplicate` flag retains ground truth).
+- [x] Ensure `bytes_deduplicated` is reported separately from `bytes_deleted` in `rq3_experiment.py` and `results_analysis.py` (both count toward total hot-storage freed; RQ3 table now shows Dedup / Deleted / Cold Migrated separately).
 
 ### B.2 Preserve Per-Source Evaluation Epochs
-- [ ] Ensure `dataset_split.py` writes `t_split_per_source` and `ref_ts_per_source` cleanly into split metadata and `models/artifact_meta.json`.
-- [ ] Confirm `ingest_corpus.py` applies authentic `os.utime()` and stores `source_dataset`, `created_ts`, `last_access_ts` for every materialized file.
+- [x] Ensure `dataset_split.py` writes `t_split_per_source` and `ref_ts_per_source` cleanly into split metadata and `models/artifact_meta.json` (already emitted by `km_train.py` into `artifact_meta.json` + `classification_benchmark.json`; read back by `ingest_corpus.py` via `split_meta.json`).
+- [x] Confirm `ingest_corpus.py` applies authentic `os.utime()` and stores `source_dataset`, `created_ts`, `last_access_ts` for every materialized file (verified in code; `_assert_held_out_only` enforces `created_ts >= t_split_per_source[src]`).
 
 ### Phase B Verification Gate
 ```bash

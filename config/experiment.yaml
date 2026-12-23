@@ -69,12 +69,17 @@ kaggle:
   src_dataset_slug: ahmedtashin/dark-data-lab-src-v2
   arxiv_gcs_base: "https://storage.googleapis.com/arxiv-dataset/arxiv/arxiv/pdf"
   train_limits:
-    max_enron_records: 9000
-    max_zanbil_lines: 2500000
-    max_zanbil_segments: 9000
-    max_arxiv_papers: 6000
-    max_train_arxiv_pdfs: 600
-    max_test_arxiv_pdfs_full: 8000
+    # Raised from legacy low caps (9000/9000/6000 records) that capped the
+    # held-out corpus at ~0.61 GB / 9,001 files. Tuned so Kaggle training can
+    # produce a genuine multi-GB held-out slice; final materialized size is
+    # bounded by available CT211 /mnt/datastore disk (44 GB free) and
+    # corpus.target_corpus_gb. Adjust only here, never hardcode in scripts.
+    max_enron_records: 25000
+    max_zanbil_lines: 5000000
+    max_zanbil_segments: 25000
+    max_arxiv_papers: 15000
+    max_train_arxiv_pdfs: 2000
+    max_test_arxiv_pdfs_full: 12000
     pdf_fetch_workers: 8
     pdf_timeout_sec: 15
     codecarbon_country_iso: "USA"
