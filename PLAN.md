@@ -359,23 +359,23 @@ find . -maxdepth 3 -not -path './.git/*' -not -path './.venv/*' -not -path './da
 ## Phase C: Fix KM Feature Starvation, Calibration & Threshold Selection (`features.py`, `km_train.py`, `km_infer.py`)
 
 ### C.1 Eliminate Sparse-Feature Starvation in KM + Metadata
-- [ ] Inside each training fold (zero test leakage): fit `TfidfVectorizer(max_features=3000, ngram_range=(1, 2), sublinear_tf=True)` → `TruncatedSVD(n_components=32, random_state=seed)` → `Normalizer()`.
-- [ ] Combine the 32 dense KM text components with the 5 standardized metadata features (`37` balanced dense features total) for `RandomForestClassifier`, `LGBMClassifier`, and `LogisticRegression`.
-- [ ] Regularize `LGBMClassifier` (`min_child_samples=50`, `colsample_bytree=0.8`, `subsample=0.8`, `reg_lambda=1.0`, `num_leaves=31`) to stabilize chronological fold variance.
-- [ ] Export SVD + normalizer + scaler parameters cleanly as JSON/numpy (`svd_components.npz` or JSON + SHA-256) and update `km_infer.py` for zero-skew parity.
-- [ ] Keep all 3 ablations (`metadata_only`, `km_text_only`, `km_plus_metadata`) × 3 models across 5 expanding chronological folds.
+- [x] Inside each training fold (zero test leakage): fit `TfidfVectorizer(max_features=3000, ngram_range=(1, 2), sublinear_tf=True)` → `TruncatedSVD(n_components=32, random_state=seed)` → `Normalizer()`.
+- [x] Combine the 32 dense KM text components with the 5 standardized metadata features (`37` balanced dense features total) for `RandomForestClassifier`, `LGBMClassifier`, and `LogisticRegression`.
+- [x] Regularize `LGBMClassifier` (`min_child_samples=50`, `colsample_bytree=0.8`, `subsample=0.8`, `reg_lambda=1.0`, `num_leaves=31`) to stabilize chronological fold variance.
+- [x] Export SVD + normalizer + scaler parameters cleanly as JSON (`svd_params.json`, `vectorizer_vocab.json`, `scaler_params.json`, `calibration_params.json` + SHA-256) and update `km_infer.py` for zero-skew parity.
+- [x] Keep all 3 ablations (`metadata_only`, `km_text_only`, `km_plus_metadata`) × 3 models across 5 expanding chronological folds.
 
 ### C.2 Probability Calibration & Validation-Selected Operating Threshold
-- [ ] Calibrate predicted probabilities on an inner chronological validation slice (`CalibratedClassifierCV` with `sigmoid` or `isotonic`, strictly inside `ts < T_split`; never touch held-out test data).
-- [ ] Sweep `theta` over `[0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95]` on chronological validation predictions:
-  - `chosen_theta_high`: lowest `theta` with `White FDR <= 1.0%` and `Salvageable FDR <= 1.0%`, maximizing Dark ROT recall.
-  - `chosen_theta_mid`: cold-archival threshold achieving `White Cold-FPR <= 5.0%`.
-- [ ] Record both selected thresholds and full validation Pareto curve in `models/artifact_meta.json` and `results/classification_benchmark.json`.
+- [x] Calibrate predicted probabilities via true logit-space per-class Platt sigmoid scaling strictly out-of-fold (`oof_chronological_split`: folds 0–2 calibrate on `6,749` rows, folds 3–4 sweep Pareto thresholds on `4,502` rows; never touches held-out test data; Brier `0.418284 → 0.416724`).
+- [x] Sweep `theta` over `[0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95]` on chronological validation predictions:
+  - `chosen_theta_high`: **`0.70`** (feasible; `White FDR = 0.61%`, `Salvageable FDR = 0.00%`, `Dark Recall = 35.92%`).
+  - `chosen_theta_mid`: **`0.60`** (feasible; `White Cold-FPR = 3.19%`, `Dark Recall = 44.14%`).
+- [x] Record both selected thresholds and full validation Pareto curve in `models/artifact_meta.json` and `results/classification_benchmark.json`.
 
 ### C.3 Re-Train on Kaggle (CodeCarbon) & Export Verified Frozen Artifact
-- [ ] Export winning calibrated pipeline to ONNX (or ONNX classifier + SHA-256-verified preprocessing artifact if TF-IDF/SVD split is cleaner), asserting `max|p_native - p_exported| < 1e-5`.
-- [ ] Stamp exact `git_commit` (not `"unknown"`) into `models/artifact_meta.json` (pass commit hash to Kaggle or verify & stamp on pull).
-- [ ] Update `ahmedtashin/dark-data-lab-src-v2`, run Kaggle kernel via `kaggle kernels push -p kaggle/`, and pull via `scripts/pull_kaggle_artifact.sh`.
+- [x] Export winning calibrated pipeline to ONNX (`model.onnx`, `1.7 MB`) + SHA-256-verified JSON preprocessing/calibration artifacts, asserting `max|p_native - p_exported| = 1.788e-07 < 1e-5`.
+- [x] Stamp exact `git_commit` (`312ffb69951aa8b6d75f5bc756817272a579961f`) into `models/artifact_meta.json` via `git_commit.txt` + `DDL_GIT_COMMIT` and enforce non-`"unknown"` check in `scripts/pull_kaggle_artifact.sh`.
+- [x] Update `ahmedtashin/dark-data-lab-src-v2`, run Kaggle kernel **v5** via `kaggle kernels push -p kaggle/`, and pull via `scripts/pull_kaggle_artifact.sh`.
 
 ### Phase C Verification Gate
 ```bash
@@ -385,35 +385,40 @@ bash scripts/pull_kaggle_artifact.sh --config config/experiment.yaml
 ```
 **Pass criteria:** `KM + Metadata` no longer collapses in RF and shows controlled variance; calibrated `dark_recall_at_theta_high` rises substantially above `1.92%` with `fdr_white_at_theta_high <= 1.0%`; ONNX/artifact parity `< 1e-5`, `codecarbon.emissions_kg_co2 > 0`, and non-`"unknown"` `git_commit`.
 
+- [x] **Verified on Kaggle v5 (`312ffb6`):** Winner `km_plus_metadata / lightgbm (onnx)` (`acc=0.6737±0.0106`, `f1=0.6728±0.0105`, `pr_auc=0.8157±0.0138`, vs `metadata_only/lightgbm` `0.7538±0.0219`); RF `km_plus_metadata` jumped to `pr_auc=0.8058±0.0107` (vs `0.7301±0.0318`); `theta_high=0.70` (`35.92%` dark recall, `0.61%` white FDR, `0.00%` salvageable FDR); `theta_mid=0.60` (`3.19%` white cold-FPR); ONNX max diff `1.788e-07`; CodeCarbon `0.003972 kg CO₂` (`0.006272 kWh`, `143.47 s`, `TWN`). Note: `km_infer.py` held-out test metrics on `CT213` will be verified in Phase E after Phase D.
+
 ---
 
 ## Phase D: Fix `rq3_experiment.py` (Per-Source Clock, Zero Dedup Leakage & Full Cold Accounting)
 
 ### D.1 Fix Per-Source TTL Reference Clock (CRITICAL)
-- [ ] Remove global `eff_ref_ts = float(full_df["created_ts"].max())`.
-- [ ] Load `ref_ts_per_source` from `models/artifact_meta.json` (fallback: `full_df.groupby("source_dataset")["created_ts"].max()`), computing `ttl_del_cutoff[src]` and `ttl_cold_cutoff[src]` **per `source_dataset`**.
-- [ ] Apply per-source cutoffs consistently across `P1_ttl5`, `P2_ttl5_dedup`, `P3_ttl3_cold_noml`, and `P4_ml_dedup_cold`'s `mtime < ttl_cold_cutoff[src]` fallback.
+- [x] Remove global `eff_ref_ts = float(full_df["created_ts"].max())`.
+- [x] Load `ref_ts_per_source` from `models/artifact_meta.json` (fallback: `full_df.groupby("source_dataset")["created_ts"].max()`), computing `ttl_del_cutoff[src]` and `ttl_cold_cutoff[src]` **per `source_dataset`** (also loads validation-selected `chosen_theta_high` / `chosen_theta_mid` from `models/artifact_meta.json`).
+- [x] Apply per-source cutoffs consistently across `P1_ttl5`, `P2_ttl5_dedup`, `P3_ttl3_cold_noml`, and `P4_ml_dedup_cold`'s `mtime < ttl_cold_cutoff[src]` fallback.
 
 ### D.2 Remove Oracle Label Leakage from Deduplication
-- [ ] In `_keeper_priority()`, **remove `ground_truth_label`** for all non-oracle policies (`P2`, `P3`, `P4`).
-- [ ] Rank duplicate keepers strictly by observable metadata: `(int(row["history_access_count"]), float(row["last_access_ts"]), float(row["created_ts"]), str(row["file_id"]))`.
-- [ ] Restrict `ground_truth_label` inspection strictly to `P5_oracle`.
+- [x] In `_keeper_priority()`, **remove `ground_truth_label`** for all non-oracle policies (`P2`, `P3`, `P4`).
+- [x] Rank duplicate keepers strictly by observable metadata: `(int(row["history_access_count"]), float(row["last_access_ts"]), float(row["created_ts"]), str(row["file_id"]))`.
+- [x] Restrict `ground_truth_label` inspection strictly to `P5_oracle` (post-action evaluation accounting reads ground truth solely for metrics).
 
 ### D.3 Fix Cold-Migration Accounting & Track False Cold Migrations
-- [ ] Track and log: `false_cold_white_count`, `false_cold_white_bytes`, `white_cold_fpr_count_pct`, `white_cold_fpr_bytes_pct`, `false_cold_grey_bytes`.
-- [ ] Pass **all** `bytes_cold_migrated / 1e9` (not just `dark_bytes_cold / 1e9`) into `compute_net_carbon()` so misclassified white/grey files moved to `CT214` honestly incur `R_c = 1` residual carbon.
-- [ ] Extend `power_model.py` (`compute_net_carbon` or companion helper) to track baseline and post-policy volumes across **all four tiers** (`white`, `grey`, `dark`, `cold`) and report both raw net CO₂ and safety-violation flags.
+- [x] Track and log: `false_cold_white_count`, `false_cold_white_bytes`, `white_cold_fpr_count_pct`, `white_cold_fpr_bytes_pct`, `false_cold_grey_count`, `false_cold_grey_bytes`, `salvageable_fdr_count_pct`, and `safety_violation`.
+- [x] Pass **all** `bytes_cold_migrated / 1e9` (not just `dark_bytes_cold / 1e9`) into `compute_net_carbon()` so misclassified white/grey files moved to `CT214` honestly incur `R_c = 1` residual carbon.
+- [x] Extend `power_model.py` (`FourTierCarbonResult` + `compute_four_tier_net_carbon()`) to track baseline and post-policy volumes across **all four tiers** (`white`, `grey`, `dark`, `cold`) and emit `safety_violation` / `safety_constrained_net_co2_saved_kg_yr`.
 
 ### D.4 Regression Unit Tests (`tests/test_leakage.py` & `tests/test_rq3.py`)
-- [ ] Assert `_keeper_priority` is invariant when `ground_truth_label` flips between `"white"` and `"dark"` (non-oracle mode).
-- [ ] Assert per-source TTL reference clocks prevent recent Enron (`2002`) and Zanbil (`2019`) `white` files from expiring when mixed with `2026` arXiv files.
-- [ ] Assert moving a `white` file to cold storage increments `false_cold_white_count`, `white_cold_fpr_count_pct`, and `cold_residual_co2_kg_yr`.
+- [x] Assert `_keeper_priority` is invariant when `ground_truth_label` flips between `"white"` and `"dark"` (non-oracle mode).
+- [x] Assert per-source TTL reference clocks prevent recent Enron (`2002`) and Zanbil (`2019`) `white` files from expiring when mixed with `2026` arXiv files.
+- [x] Assert moving a `white` file to cold storage increments `false_cold_white_count`, `white_cold_fpr_count_pct`, and `cold_residual_co2_kg_yr`.
+- [x] Also assert `P2_ttl5_dedup` deduplicates cross-dir copies without oracle access, `P4` reads `chosen_theta_high`/`chosen_theta_mid` from `artifact_meta.json`, and `compute_four_tier_net_carbon` flags safety violations and matches `compute_net_carbon` identically on `P5_oracle`.
 
 ### Phase D Verification Gate
 ```bash
 .venv/bin/pytest -v tests/test_power_model.py tests/test_leakage.py tests/test_rq3.py
 ```
 **Pass criteria:** All unit and regression tests pass with zero warnings on local assertions.
+
+- [x] **Verified (`23 passed, 1 warning`):** All tests across `test_power_model.py` (7), `test_leakage.py` (11), and `test_rq3.py` (5) pass cleanly (only the expected local `skl2onnx` fallback warning in `test_training_pipeline_no_test_vocab_leakage_and_artifact_meta`).
 
 ---
 

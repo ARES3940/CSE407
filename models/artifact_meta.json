@@ -2,38 +2,182 @@
   "schema_version": 2,
   "artifact_format": "onnx",
   "artifact_filename": "model.onnx",
-  "model_artifact_sha256": "7184da4efaee6e372be942518abeac74f0055213e48c57bad66bc9139d3e2084",
-  "vectorizer_filename": null,
-  "vectorizer_sha256": null,
-  "scaler_filename": null,
-  "scaler_sha256": null,
-  "onnx_max_proba_diff": 7.152557373046875e-07,
+  "model_artifact_sha256": "9a2a8b3de8b96ff0535d6dcd98114d09e71c168038a204acca06a17d2186ab77",
+  "vectorizer_filename": "vectorizer_vocab.json",
+  "vectorizer_sha256": "eab1e8bd2e8c8022ab092270521e2aff4b1dbbd447f7a429e77573609398e7b9",
+  "scaler_filename": "scaler_params.json",
+  "scaler_sha256": "e8c2dac5b6e8ed96fcba66fc53b177b348f74fbe5937955bcd8172086c112b87",
+  "svd_filename": "svd_params.json",
+  "svd_sha256": "08d42d0d9207bffa8f683a224e3a94be750d92fa4bed6e62605f68e08856f030",
+  "svd_n_components": 32,
+  "onnx_max_proba_diff": 1.7881393432617188e-07,
   "format_details": {
     "onnx_file": "model.onnx"
   },
-  "best_ablation": "metadata_only",
-  "best_model": "random_forest",
-  "n_features": 5,
-  "n_train_rows": 9000,
+  "calibration_filename": "calibration_params.json",
+  "calibration_sha256": "24b91b55086b1f483bda56424d401ac6151d9fd36ce5f174c520448b6bdb0ad5",
+  "calibration_method": "platt_logit_sigmoid_per_class",
+  "best_ablation": "km_plus_metadata",
+  "best_model": "lightgbm",
+  "n_features": 37,
+  "n_train_rows": 15000,
   "t_split_per_source": {
-    "arxiv": 1532973417.2,
-    "enron": 987581460.0,
-    "zanbil": 1548135753.8
+    "arxiv": 1543710418.3,
+    "enron": 989416800.0,
+    "zanbil": 1548156976.3
   },
   "ref_ts_per_source": {
-    "arxiv": 1795018412.0,
-    "enron": 1016734282.0,
-    "zanbil": 1548174971.0
+    "arxiv": 1797428762.0,
+    "enron": 1040459085.0,
+    "zanbil": 1548228449.0
   },
-  "chosen_theta_high": 0.8,
+  "chosen_theta_high": 0.7,
   "chosen_theta_mid": 0.6,
+  "theta_selection": {
+    "chosen_theta_high": 0.7,
+    "chosen_theta_mid": 0.6,
+    "theta_high_feasible": true,
+    "theta_mid_feasible": true,
+    "selected_high_row": {
+      "threshold": 0.7,
+      "flagged_count": 558,
+      "dark_recall": 0.359178,
+      "fdr_white": 0.00611,
+      "fdr_salvageable": 0.0,
+      "white_cold_fpr": 0.00611
+    },
+    "selected_mid_row": {
+      "threshold": 0.6,
+      "flagged_count": 738,
+      "dark_recall": 0.441352,
+      "fdr_white": 0.031908,
+      "fdr_salvageable": 0.0,
+      "white_cold_fpr": 0.031908
+    },
+    "calibration_mode": "oof_chronological_split",
+    "n_calibration_rows": 6749,
+    "n_theta_sweep_rows": 4502,
+    "brier_raw_on_sweep": 0.418284,
+    "brier_calibrated_on_sweep": 0.416724,
+    "sweep": [
+      {
+        "threshold": 0.35,
+        "flagged_count": 1819,
+        "dark_recall": 0.777336,
+        "fdr_white": 0.314325,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.314325
+      },
+      {
+        "threshold": 0.4,
+        "flagged_count": 1519,
+        "dark_recall": 0.705103,
+        "fdr_white": 0.222675,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.222675
+      },
+      {
+        "threshold": 0.45,
+        "flagged_count": 1260,
+        "dark_recall": 0.628231,
+        "fdr_white": 0.154107,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.154107
+      },
+      {
+        "threshold": 0.5,
+        "flagged_count": 1040,
+        "dark_recall": 0.559973,
+        "fdr_white": 0.09165,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.09165
+      },
+      {
+        "threshold": 0.55,
+        "flagged_count": 851,
+        "dark_recall": 0.486415,
+        "fdr_white": 0.053632,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.053632
+      },
+      {
+        "threshold": 0.6,
+        "flagged_count": 738,
+        "dark_recall": 0.441352,
+        "fdr_white": 0.031908,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.031908
+      },
+      {
+        "threshold": 0.65,
+        "flagged_count": 621,
+        "dark_recall": 0.386349,
+        "fdr_white": 0.015614,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.015614
+      },
+      {
+        "threshold": 0.7,
+        "flagged_count": 558,
+        "dark_recall": 0.359178,
+        "fdr_white": 0.00611,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.00611
+      },
+      {
+        "threshold": 0.75,
+        "flagged_count": 519,
+        "dark_recall": 0.33996,
+        "fdr_white": 0.002037,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.002037
+      },
+      {
+        "threshold": 0.8,
+        "flagged_count": 502,
+        "dark_recall": 0.331345,
+        "fdr_white": 0.000679,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.000679
+      },
+      {
+        "threshold": 0.85,
+        "flagged_count": 492,
+        "dark_recall": 0.326044,
+        "fdr_white": 0.0,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.0
+      },
+      {
+        "threshold": 0.9,
+        "flagged_count": 473,
+        "dark_recall": 0.313453,
+        "fdr_white": 0.0,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.0
+      },
+      {
+        "threshold": 0.95,
+        "flagged_count": 448,
+        "dark_recall": 0.296885,
+        "fdr_white": 0.0,
+        "fdr_salvageable": 0.0,
+        "white_cold_fpr": 0.0
+      }
+    ],
+    "caps": {
+      "white_fdr": 0.01,
+      "salvageable_fdr": 0.01,
+      "white_cold_fpr": 0.05
+    }
+  },
   "codecarbon": {
     "enabled": true,
-    "emissions_kg_co2": 0.000613691249309586,
-    "energy_kwh": 0.004096190423905926,
-    "duration_s": 471.7496670160001,
-    "region": "brussels capital",
-    "country_iso_code": "BEL",
+    "emissions_kg_co2": 0.0039715878108355866,
+    "energy_kwh": 0.006272149540966799,
+    "duration_s": 143.47203676799995,
+    "region": "taipei city",
+    "country_iso_code": "TWN",
     "measurement_mode": "codecarbon_tracker"
   },
   "library_versions": {
@@ -50,10 +194,10 @@
     "codecarbon": "3.3.3"
   },
   "repro_metadata": {
-    "git_commit": "unknown",
-    "timestamp_utc": "2026-12-23T13:50:14.970454+00:00",
-    "config_hash": "f7aee97babaff2d6e30e00ad0cb6168af1ca590852e6346830df25ae0188a184",
-    "model_artifact_sha256": "7184da4efaee6e372be942518abeac74f0055213e48c57bad66bc9139d3e2084",
+    "git_commit": "312ffb69951aa8b6d75f5bc756817272a579961f",
+    "timestamp_utc": "2026-12-23T20:44:06.354672+00:00",
+    "config_hash": "5fa805c0bc1cd300a4e18bf03f52b47bd740dc989722dde1486429a81372a6cf",
+    "model_artifact_sha256": "9a2a8b3de8b96ff0535d6dcd98114d09e71c168038a204acca06a17d2186ab77",
     "seeds": [
       7,
       19,

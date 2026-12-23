@@ -83,16 +83,26 @@ def _write_rq2_table(bench: dict[str, Any], out_path: Path) -> None:
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _format_breakeven(tb: float | None) -> str:
+    if tb is None:
+        return "---"
+    if tb < 0.001:
+        return f"{tb * 1e6:.1f} MB"
+    if tb < 1.0:
+        return f"{tb * 1e3:.2f} GB"
+    return f"{tb:.3f} TB"
+
+
 def _write_rq3_table(summary: dict[str, Any], out_path: Path) -> None:
     lines = [
         r"\begin{table}[htbp]",
         r"\centering",
-        r"\caption{RQ3 Fair Policy Comparison (6 paired seeds, Mean $\pm$ SD, net of $R_c=1$, $C_{\text{train}}$, and $C_{\text{infer}}$).}",
+        r"\caption{RQ3 Fair Policy Comparison (6 paired seeds, Mean $\pm$ SD, per-source TTL epochs, full $R_c=1$ cold residual on all migrated bytes, Kaggle CodeCarbon $C_{\text{train}}$, and on-prem Intel RAPL $C_{\text{infer}}$).}",
         r"\label{tab:rq3_policies}",
         r"\resizebox{\textwidth}{!}{%",
-        r"\begin{tabular}{lcccccccc}",
+        r"\begin{tabular}{lcccccccccc}",
         r"\toprule",
-        r"Policy & Dedup (MB) & Deleted (MB) & Cold Migrated (MB) & White FDR (\%) & Salv. Del & Net CO$_2$ Saved (kg/yr) & $p$ vs P4 (CO$_2$) & $p$ vs P4 (FDR) \\",
+        r"Policy & Dedup (MB) & Deleted (MB) & Cold (MB) & White FDR (\%) & White Cold-FPR (\%) & Salv. Del & Net CO$_2$ Saved (kg/yr) & Break-Even & $p$ vs P4 (CO$_2$) & $p$ vs P4 (FDR) \\",
         r"\midrule",
     ]
     tests = summary["wilcoxon_tests"]
@@ -104,15 +114,17 @@ def _write_rq3_table(summary: dict[str, Any], out_path: Path) -> None:
             k = f"P4_vs_{p}"
             p_co2 = f"{tests['net_co2_saved_kg_yr'][k]['p_value_two_sided']:.4f}"
             p_fdr = f"{tests['white_fdr_count_pct'][k]['p_value_two_sided']:.4f}"
+        be = _format_breakeven(s["breakeven_corpus_tb_mean"]) if p == "P4_ml_dedup_cold" else "---"
         lines.append(
             f"{_latex_escape(POLICY_SHORT[p])} & "
             f"{s['dedup_mb_mean']:.1f} $\\pm$ {s['dedup_mb_std']:.1f} & "
             f"{s['deleted_mb_mean']:.1f} $\\pm$ {s['deleted_mb_std']:.1f} & "
             f"{s['cold_mb_mean']:.1f} $\\pm$ {s['cold_mb_std']:.1f} & "
             f"{s['white_fdr_pct_mean']:.2f} $\\pm$ {s['white_fdr_pct_std']:.2f} & "
+            f"{s['white_cold_fpr_pct_mean']:.2f} $\\pm$ {s['white_cold_fpr_pct_std']:.2f} & "
             f"{s['salvageable_del_mean']:.1f} & "
             f"{s['net_co2_saved_mean']:.5f} $\\pm$ {s['net_co2_saved_std']:.5f} & "
-            f"{p_co2} & {p_fdr} \\\\"
+            f"{be} & {p_co2} & {p_fdr} \\\\"
         )
     lines.extend([r"\bottomrule", r"\end{tabular}%", r"}", r"\end{table}"])
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -175,18 +187,28 @@ def _plot_pareto_fdr(bench: dict[str, Any], out_path: Path) -> None:
     recalls = [100.0 * r["dark_recall"] for r in sweep]
     fdr_w = [100.0 * r["fdr_white"] for r in sweep]
     fdr_s = [100.0 * r["fdr_salvageable"] for r in sweep]
+    th_sel = bench.get("theta_selection", {})
+    th_high = th_sel.get("chosen_theta_high")
+    th_mid = th_sel.get("chosen_theta_mid")
 
-    fig, ax = plt.subplots(figsize=(6.4, 4.2))
+    fig, ax = plt.subplots(figsize=(6.8, 4.4))
     ax.plot(fdr_w, recalls, "o-", color="#e45756", linewidth=2, label="White FDR vs Dark Recall")
     ax.plot(fdr_s, recalls, "s--", color="#4c78a8", linewidth=1.6, label="Salvageable FDR vs Dark Recall")
     for th, fw, rc in zip(thetas, fdr_w, recalls):
-        ax.annotate(f"θ={th:.2f}", (fw, rc), textcoords="offset points", xytext=(6, 4), fontsize=8)
+        if th_high is not None and abs(th - float(th_high)) < 1e-6:
+            ax.scatter([fw], [rc], s=110, color="#2ca02c", zorder=5, edgecolor="#111111", label=f"Selected θ_high={th:.2f}")
+            ax.annotate(f"θ_high={th:.2f}", (fw, rc), textcoords="offset points", xytext=(7, 5), fontsize=8, fontweight="bold")
+        elif th_mid is not None and abs(th - float(th_mid)) < 1e-6:
+            ax.scatter([fw], [rc], s=95, color="#f58518", zorder=5, edgecolor="#111111", label=f"Selected θ_mid={th:.2f}")
+            ax.annotate(f"θ_mid={th:.2f}", (fw, rc), textcoords="offset points", xytext=(7, -8), fontsize=8, fontweight="bold")
+        elif th in (0.35, 0.50, 0.80, 0.95):
+            ax.annotate(f"θ={th:.2f}", (fw, rc), textcoords="offset points", xytext=(6, 4), fontsize=7.5)
     ax.axvline(1.0, color="#333333", linestyle=":", linewidth=1.2, label="1% FDR Safety Target")
     ax.set_xlabel("False Deletion Rate (%)")
     ax.set_ylabel("Dark Recall (%)")
-    ax.set_title("RQ2 Confidence Threshold Pareto Curve (CV OOF)")
+    ax.set_title("RQ2 Confidence Threshold Pareto Curve (Calibrated OOF)")
     ax.grid(True, linestyle="--", alpha=0.35)
-    ax.legend(frameon=False, loc="lower right")
+    ax.legend(frameon=False, loc="lower right", fontsize=8)
     fig.tight_layout()
     fig.savefig(out_path, bbox_inches="tight")
     plt.close(fig)
@@ -199,21 +221,31 @@ def _plot_policy_comparison(summary: dict[str, Any], out_path: Path) -> None:
     net_s = [summary["policies"][p]["net_co2_saved_std"] for p in POLICIES]
     fdr_m = [summary["policies"][p]["white_fdr_pct_mean"] for p in POLICIES]
     fdr_s = [summary["policies"][p]["white_fdr_pct_std"] for p in POLICIES]
+    cfpr_m = [summary["policies"][p]["white_cold_fpr_pct_mean"] for p in POLICIES]
+    cfpr_s = [summary["policies"][p]["white_cold_fpr_pct_std"] for p in POLICIES]
 
-    fig, axes = plt.subplots(1, 2, figsize=(11.0, 4.2))
+    fig, axes = plt.subplots(1, 3, figsize=(13.8, 4.2))
     axes[0].bar(x, net_m, yerr=net_s, capsize=3, color=["#72b7b2", "#4c78a8", "#f58518", "#54a24b", "#b279a2"])
     axes[0].set_title("Net Annual CO₂ Saved (kg/yr)")
     axes[0].set_xticks(x)
-    axes[0].set_xticklabels(labels, rotation=20, ha="right")
+    axes[0].set_xticklabels(labels, rotation=22, ha="right")
     axes[0].grid(axis="y", linestyle="--", alpha=0.35)
 
     axes[1].bar(x, fdr_m, yerr=fdr_s, capsize=3, color=["#e45756", "#e45756", "#f58518", "#54a24b", "#999999"])
-    axes[1].axhline(1.0, color="#222222", linestyle=":", linewidth=1.2, label="1% FDR Target")
+    axes[1].axhline(1.0, color="#222222", linestyle=":", linewidth=1.2, label="1% FDR Cap")
     axes[1].set_title("White-File False Deletion Rate (%)")
     axes[1].set_xticks(x)
-    axes[1].set_xticklabels(labels, rotation=20, ha="right")
+    axes[1].set_xticklabels(labels, rotation=22, ha="right")
     axes[1].grid(axis="y", linestyle="--", alpha=0.35)
     axes[1].legend(frameon=False)
+
+    axes[2].bar(x, cfpr_m, yerr=cfpr_s, capsize=3, color=["#72b7b2", "#4c78a8", "#f58518", "#54a24b", "#999999"])
+    axes[2].axhline(5.0, color="#222222", linestyle=":", linewidth=1.2, label="5% Cold-FPR Cap")
+    axes[2].set_title("White-File False Cold Migration (%)")
+    axes[2].set_xticks(x)
+    axes[2].set_xticklabels(labels, rotation=22, ha="right")
+    axes[2].grid(axis="y", linestyle="--", alpha=0.35)
+    axes[2].legend(frameon=False)
 
     fig.tight_layout()
     fig.savefig(out_path, bbox_inches="tight")
@@ -266,16 +298,30 @@ def run_analysis(cfg: ExperimentConfig) -> dict[str, Any]:
     policy_summary: dict[str, Any] = {}
     arrays_co2: dict[str, np.ndarray] = {}
     arrays_fdr: dict[str, np.ndarray] = {}
+    arrays_cfpr: dict[str, np.ndarray] = {}
 
     for p in POLICIES:
         rows = by_policy[p]
         dedup_mb = np.array([r["bytes_deduplicated"] / 1e6 for r in rows], dtype=np.float64)
         deleted_mb = np.array([r["bytes_deleted"] / 1e6 for r in rows], dtype=np.float64)
-        freed_mb = dedup_mb + deleted_mb  # total hot-storage freed (dedup + delete)
+        freed_mb = dedup_mb + deleted_mb
         cold_mb = np.array([r["bytes_cold_migrated"] / 1e6 for r in rows], dtype=np.float64)
         fdr_pct = np.array([r["white_fdr_count_pct"] for r in rows], dtype=np.float64)
+        cfpr_pct = np.array([r.get("white_cold_fpr_count_pct", 0.0) for r in rows], dtype=np.float64)
         salv_del = np.array([r["false_deletions_salvageable_count"] for r in rows], dtype=np.float64)
         net_co2 = np.array([r["net_carbon"]["net_co2_saved_kg_yr"] for r in rows], dtype=np.float64)
+        cold_res = np.array([r["net_carbon"]["cold_residual_co2_kg_yr"] for r in rows], dtype=np.float64)
+        ft_net = np.array(
+            [
+                r["four_tier_carbon"]["net_co2_saved_kg_yr"]
+                if "four_tier_carbon" in r
+                else r["net_carbon"]["net_co2_saved_kg_yr"]
+                for r in rows
+            ],
+            dtype=np.float64,
+        )
+        violations = int(sum(1 for r in rows if r.get("safety_violation", False)))
+        rapl_j = [float(r["host_intel_rapl_joules"]) for r in rows if "host_intel_rapl_joules" in r]
         breakevens = [
             r["net_carbon"]["breakeven_corpus_tb"]
             for r in rows
@@ -284,6 +330,7 @@ def run_analysis(cfg: ExperimentConfig) -> dict[str, Any]:
 
         arrays_co2[p] = net_co2
         arrays_fdr[p] = fdr_pct
+        arrays_cfpr[p] = cfpr_pct
         policy_summary[p] = {
             "n_runs": len(rows),
             "dedup_mb_mean": round(float(dedup_mb.mean()), 4),
@@ -296,9 +343,15 @@ def run_analysis(cfg: ExperimentConfig) -> dict[str, Any]:
             "cold_mb_std": round(float(cold_mb.std(ddof=1)) if len(rows) > 1 else 0.0, 4),
             "white_fdr_pct_mean": round(float(fdr_pct.mean()), 4),
             "white_fdr_pct_std": round(float(fdr_pct.std(ddof=1)) if len(rows) > 1 else 0.0, 4),
+            "white_cold_fpr_pct_mean": round(float(cfpr_pct.mean()), 4),
+            "white_cold_fpr_pct_std": round(float(cfpr_pct.std(ddof=1)) if len(rows) > 1 else 0.0, 4),
             "salvageable_del_mean": round(float(salv_del.mean()), 4),
+            "safety_violation_runs": violations,
+            "cold_residual_co2_mean": round(float(cold_res.mean()), 8),
             "net_co2_saved_mean": round(float(net_co2.mean()), 8),
             "net_co2_saved_std": round(float(net_co2.std(ddof=1)) if len(rows) > 1 else 0.0, 8),
+            "four_tier_net_co2_saved_mean": round(float(ft_net.mean()), 8),
+            "host_intel_rapl_joules_mean": round(float(np.mean(rapl_j)), 4) if rapl_j else None,
             "breakeven_corpus_tb_mean": round(float(np.mean(breakevens)), 6) if breakevens else None,
         }
 
@@ -313,11 +366,59 @@ def run_analysis(cfg: ExperimentConfig) -> dict[str, Any]:
             "P4_vs_P2_ttl5_dedup": _safe_wilcoxon(arrays_fdr["P4_ml_dedup_cold"], arrays_fdr["P2_ttl5_dedup"]),
             "P4_vs_P1_ttl5": _safe_wilcoxon(arrays_fdr["P4_ml_dedup_cold"], arrays_fdr["P1_ttl5"]),
         },
+        "white_cold_fpr_count_pct": {
+            "P4_vs_P3_ttl3_cold_noml": _safe_wilcoxon(arrays_cfpr["P4_ml_dedup_cold"], arrays_cfpr["P3_ttl3_cold_noml"]),
+        },
     }
+
+    corpus_info = None
+    hc_path = res_dir / "heldout_corpus_summary.json"
+    if hc_path.is_file():
+        hc = json.loads(hc_path.read_text(encoding="utf-8"))
+        corpus_info = {
+            "total_bytes": hc.get("total_bytes"),
+            "total_gb_decimal": hc.get("total_gb_decimal"),
+            "total_rows": hc.get("audit", {}).get("total_rows"),
+            "pdf_fetched_ok": hc.get("pdf_fetched_ok"),
+            "pdf_meta_fallbacks": hc.get("pdf_meta_fallbacks"),
+            "duplicate_bytes_summary": hc.get("audit", {}).get("duplicate_bytes_summary"),
+            "dark_subtypes": hc.get("audit", {}).get("dark_subtypes"),
+            "t_split_per_source": hc.get("t_split_per_source"),
+        }
+
+    infer_info = None
+    inf_path = res_dir / "inference_metrics.json"
+    if inf_path.is_file():
+        inf = json.loads(inf_path.read_text(encoding="utf-8"))
+        infer_info = {
+            "n_files": inf.get("n_files"),
+            "best_ablation": inf.get("best_ablation"),
+            "best_model": inf.get("best_model"),
+            "artifact_format": inf.get("artifact_format"),
+            "calibration_method": inf.get("calibration_method"),
+            "chosen_theta_high": inf.get("chosen_theta_high"),
+            "chosen_theta_mid": inf.get("chosen_theta_mid"),
+            "heldout_metrics": inf.get("heldout_metrics"),
+            "tier_counts": inf.get("tier_counts"),
+            "energy": inf.get("energy"),
+            "host_intel_rapl": inf.get("host_intel_rapl"),
+            "energy_joules_per_1k_files": inf.get("energy_joules_per_1k_files"),
+            "latency_ms_per_file": inf.get("latency_ms_per_file"),
+            "infer_co2_kg": inf.get("infer_co2_kg"),
+        }
 
     summary = {
         "repro_metadata": build_repro_metadata(cfg),
         "n_paired_seeds": len(cfg.experiment.seeds),
+        "corpus": corpus_info,
+        "inference": infer_info,
+        "model_training": {
+            "best_ablation": bench.get("best_ablation"),
+            "best_model": bench.get("best_model"),
+            "n_train_rows": bench.get("n_train_rows"),
+            "codecarbon": bench.get("codecarbon"),
+            "theta_selection": bench.get("theta_selection"),
+        },
         "policies": policy_summary,
         "wilcoxon_tests": wilcoxon_tests,
     }

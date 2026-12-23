@@ -6,12 +6,14 @@ set -euo pipefail
 CONFIG_PATH="config/experiment.yaml"
 MODE="quick"
 SAMPLE_FRACTION="0.80"
+FORCE_INGEST="0"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --config) CONFIG_PATH="$2"; shift 2 ;;
     --mode) MODE="$2"; shift 2 ;;
     --sample-fraction) SAMPLE_FRACTION="$2"; shift 2 ;;
+    --force-ingest) FORCE_INGEST="1"; shift ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -62,27 +64,83 @@ for ct in "$CT_STORAGE" "$CT_MONITOR" "$CT_INFER" "$CT_COLD"; do
 done
 pct exec "$CT_COLD" -- mkdir -p "$COLD_DIR"
 
-# 2. Sync latest code & configs to CT211 and CT213.
+# 2. Sync latest code, configs, fresh frozen model bundle, and split manifests to CT211 and CT213.
 tar --exclude='.git' --exclude='.venv' --exclude='data' --exclude='__pycache__' --exclude='.pytest_cache' \
   -cf - pyproject.toml LICENSE config src scripts models \
   | tee >(pct exec "$CT_STORAGE" -- tar -C /opt/dark-data-lab -xf -) \
   | pct exec "$CT_INFER" -- tar -C /opt/dark-data-lab -xf - >/dev/null
+pct exec "$CT_STORAGE" -- mkdir -p /opt/dark-data-lab/results
+pct exec "$CT_INFER" -- mkdir -p /opt/dark-data-lab/results
+for f in test_manifest.parquet test_locators.parquet split_meta.json; do
+  if [[ -f "$RESULTS_DIR/$f" ]]; then
+    cat "$RESULTS_DIR/$f" | pct exec "$CT_STORAGE" -- bash -c "cat > /opt/dark-data-lab/results/$f"
+  fi
+done
 
-# 3. Verify datastore exists (materialize only if missing or --mode full requested).
-if ! pct exec "$CT_STORAGE" -- test -f "$DATASTORE/manifest.parquet"; then
+# 3. Verify datastore exists (re-materialize when missing or --force-ingest set).
+if [[ "$FORCE_INGEST" == "1" ]] || ! pct exec "$CT_STORAGE" -- test -f "$DATASTORE/manifest.parquet"; then
+  rm -f "$RESULTS_DIR/classification_results.parquet" "$RESULTS_DIR/inference_metrics.json"
   if [[ "$MODE" == "full" ]]; then
+    echo "Materializing FULL held-out corpus on CT$CT_STORAGE..."
     pct exec "$CT_STORAGE" -- $CLEAN_ENV bash -c "cd /opt/dark-data-lab && /opt/dark-data-lab/.venv/bin/python -m dark_data_lab.ingest_corpus --config config/experiment.yaml --raw-dir /opt/dark-data-lab/raw-datasets --datastore $DATASTORE --results-dir /opt/dark-data-lab/results"
   else
+    echo "Materializing QUICK (1 GB) held-out corpus on CT$CT_STORAGE..."
     pct exec "$CT_STORAGE" -- $CLEAN_ENV bash -c "cd /opt/dark-data-lab && /opt/dark-data-lab/.venv/bin/python -m dark_data_lab.ingest_corpus --config config/experiment.yaml --raw-dir /opt/dark-data-lab/raw-datasets --datastore $DATASTORE --results-dir /opt/dark-data-lab/results --dry-run-small 1"
   fi
+  pct exec "$CT_STORAGE" -- cat /opt/dark-data-lab/results/heldout_corpus_summary.json > "$RESULTS_DIR/heldout_corpus_summary.json"
+  "$PY" - "$RESULTS_DIR/heldout_corpus_summary.json" "$CONFIG_PATH" <<'PY'
+import json, sys
+from pathlib import Path
+from dark_data_lab.config import build_repro_metadata, load_config
+p = Path(sys.argv[1])
+cfg = load_config(sys.argv[2])
+d = json.loads(p.read_text(encoding="utf-8"))
+d["repro_metadata"] = build_repro_metadata(cfg)
+p.write_text(json.dumps(d, indent=2), encoding="utf-8")
+PY
+  echo "Syncing held-out datastore (RO copy) from CT$CT_STORAGE to CT$CT_INFER for frozen inference..."
+  pct exec "$CT_INFER" -- bash -c "rm -rf $DATASTORE && mkdir -p $DATASTORE"
+  pct exec "$CT_STORAGE" -- tar -C "$DATASTORE" -cf - . | pct exec "$CT_INFER" -- tar -C "$DATASTORE" -xf -
 fi
 
-# 4. Sync frozen inference outputs to CT211 if already produced, else run CT213 inference now.
-if [[ ! -f "$RESULTS_DIR/classification_results.parquet" ]]; then
-  echo "Running frozen-artifact inference on CT$CT_INFER..."
+# 4. Run frozen-artifact inference on CT213 with host Intel RAPL bracketing when missing.
+RAPL_FILE="/sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj"
+MAX_FILE="/sys/class/powercap/intel-rapl/intel-rapl:0/max_energy_range_uj"
+if [[ ! -f "$RESULTS_DIR/classification_results.parquet" || ! -f "$RESULTS_DIR/inference_metrics.json" ]]; then
+  echo "Running frozen-artifact inference on CT$CT_INFER (with host Intel RAPL bracket)..."
+  ISTART_UJ=""
+  IMAX_UJ=""
+  if [[ -r "$RAPL_FILE" && -r "$MAX_FILE" ]]; then
+    ISTART_UJ=$(cat "$RAPL_FILE")
+    IMAX_UJ=$(cat "$MAX_FILE")
+  fi
   pct exec "$CT_INFER" -- $CLEAN_ENV bash -c "cd /opt/dark-data-lab && /opt/dark-data-lab/.venv/bin/python -m dark_data_lab.km_infer --config config/experiment.yaml --datastore $DATASTORE --models-dir /opt/dark-data-lab/models --results-dir /opt/dark-data-lab/results"
+  IEND_UJ=""
+  if [[ -n "$ISTART_UJ" && -r "$RAPL_FILE" ]]; then
+    IEND_UJ=$(cat "$RAPL_FILE")
+  fi
   pct exec "$CT_INFER" -- cat /opt/dark-data-lab/results/classification_results.parquet > "$RESULTS_DIR/classification_results.parquet"
   pct exec "$CT_INFER" -- cat /opt/dark-data-lab/results/inference_metrics.json > "$RESULTS_DIR/inference_metrics.json"
+  "$PY" - "$RESULTS_DIR/inference_metrics.json" "$CONFIG_PATH" "$ISTART_UJ" "$IEND_UJ" "$IMAX_UJ" <<'PY'
+import json, sys
+from pathlib import Path
+from dark_data_lab.config import build_repro_metadata, load_config
+from dark_data_lab.energy_meter import rapl_delta_joules
+
+p = Path(sys.argv[1])
+cfg = load_config(sys.argv[2])
+d = json.loads(p.read_text(encoding="utf-8"))
+d["repro_metadata"] = build_repro_metadata(cfg, extra={"model_artifact_sha256": d["repro_metadata"].get("model_artifact_sha256")})
+if sys.argv[3] and sys.argv[4] and sys.argv[5]:
+    rapl_j = rapl_delta_joules(int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]))
+    d["host_intel_rapl"] = {
+        "energy_joules": round(rapl_j, 6),
+        "measurement_mode": "intel_rapl_host_bracket",
+        "start_uj": int(sys.argv[3]),
+        "end_uj": int(sys.argv[4]),
+    }
+p.write_text(json.dumps(d, indent=2), encoding="utf-8")
+PY
 fi
 cat "$RESULTS_DIR/classification_results.parquet" | pct exec "$CT_STORAGE" -- bash -c "mkdir -p /opt/dark-data-lab/results && cat > /opt/dark-data-lab/results/classification_results.parquet"
 cat "$RESULTS_DIR/inference_metrics.json" | pct exec "$CT_STORAGE" -- bash -c "cat > /opt/dark-data-lab/results/inference_metrics.json"
@@ -150,11 +208,9 @@ if sys.argv[3] and sys.argv[4] and sys.argv[5]:
 p.write_text(json.dumps(d, indent=2), encoding="utf-8")
 PY
 
-    # Sync cold-archive delta to CT214 when bytes were migrated (keeps CT214 role empirical).
-    if [[ "$policy" == "P3_ttl3_cold_noml" || "$policy" == "P4_ml_dedup_cold" || "$policy" == "P5_oracle" ]]; then
-      if [[ "$seed" == "${SEEDS[0]}" ]]; then
-        pct exec "$CT_STORAGE" -- tar -C "$COLD_DIR" -cf - . | pct exec "$CT_COLD" -- tar -C "$COLD_DIR" -xf -
-      fi
+    # Sync cold-archive delta to CT214 for the final seed's P4 run (keeps CT214 role empirical).
+    if [[ "$policy" == "P4_ml_dedup_cold" && "$seed" == "${SEEDS[${#SEEDS[@]}-1]}" ]]; then
+      pct exec "$CT_STORAGE" -- tar -C "$COLD_DIR" -cf - . | pct exec "$CT_COLD" -- tar -C "$COLD_DIR" -xf -
     fi
   done
 done
@@ -173,8 +229,8 @@ print(json.dumps({
     "seed": d["seed"],
     "phase": "complete",
     "tier_bytes": {
-        "white": max(0, d["bytes_baseline_total"] - d["bytes_baseline_dark"] - d["false_deletions_white_bytes"]),
-        "grey": 0,
+        "white": d["bytes_remaining_white"],
+        "grey": d["bytes_remaining_grey"],
         "dark": d["bytes_remaining_dark"],
         "cold": d["bytes_cold_migrated"],
     },

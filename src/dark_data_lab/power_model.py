@@ -54,6 +54,138 @@ class NetCarbonResult:
         return {k: (round(v, 8) if isinstance(v, float) else v) for k, v in asdict(self).items()}
 
 
+@dataclass(frozen=True)
+class FourTierCarbonResult:
+    """Four-tier (white/grey/dark/cold) conservation-exact carbon accounting."""
+
+    corpus_tb: float
+    pue: float
+    carbon_intensity_kg_per_kwh: float
+    baseline_tier_co2_kg_yr: dict[str, float]
+    post_tier_co2_kg_yr: dict[str, float]
+    baseline_total_co2_kg_yr: float
+    post_total_co2_kg_yr: float
+    cold_residual_co2_kg_yr: float
+    cloud_train_co2_kg: float
+    infer_and_migration_co2_kg: float
+    steady_state_net_co2_saved_kg_yr: float
+    net_co2_saved_kg_yr: float
+    white_fdr_fraction: float
+    salvageable_fdr_fraction: float
+    safety_violation: bool
+    safety_constrained_net_co2_saved_kg_yr: float | None
+    lagged_saved_day7_kg_yr: float
+    lagged_saved_day30_kg_yr: float
+    breakeven_corpus_tb: float | None
+
+    def to_dict(self) -> dict[str, object]:
+        out: dict[str, object] = {}
+        for k, v in asdict(self).items():
+            if isinstance(v, float):
+                out[k] = round(v, 8)
+            elif isinstance(v, dict):
+                out[k] = {tk: round(float(tv), 8) for tk, tv in v.items()}
+            else:
+                out[k] = v
+        return out
+
+
+def compute_four_tier_net_carbon(
+    *,
+    baseline_volumes_gb: dict[str, float],
+    post_volumes_gb: dict[str, float],
+    pm: PowerModelConfig,
+    corpus_tb: float | None = None,
+    cloud_train_co2_kg: float = 0.0,
+    overhead_joules: float = 0.0,
+    white_fdr_fraction: float = 0.0,
+    salvageable_fdr_fraction: float = 0.0,
+    white_fdr_cap: float = 0.01,
+    salvageable_fdr_cap: float = 0.01,
+    pue: float | None = None,
+    carbon_intensity_kg_per_kwh: float | None = None,
+) -> FourTierCarbonResult:
+    """Compute exact 4-tier (white/grey/dark/cold) net carbon with safety gating.
+
+    Every byte migrated to cold (white, grey, or dark) incurs ``R_c = 1``
+    residual operational + embodied carbon. Any policy exceeding
+    ``white_fdr_cap`` or ``salvageable_fdr_cap`` is flagged
+    ``safety_violation=True`` so destructive deletions cannot masquerade as
+    valid carbon savings.
+    """
+    tiers = ("white", "grey", "dark", "cold")
+    for name, vol_map in (("baseline", baseline_volumes_gb), ("post", post_volumes_gb)):
+        for t, v in vol_map.items():
+            if t not in tiers:
+                raise KeyError(f"Unknown tier '{t}' in {name}_volumes_gb")
+            if v < 0:
+                raise ValueError(f"{name}_volumes_gb['{t}'] must be >= 0, got {v}")
+    if cloud_train_co2_kg < 0:
+        raise ValueError(f"cloud_train_co2_kg must be >= 0, got {cloud_train_co2_kg}")
+    if overhead_joules < 0:
+        raise ValueError(f"overhead_joules must be >= 0, got {overhead_joules}")
+
+    eff_pue = pm.pue if pue is None else float(pue)
+    eff_carbon = pm.carbon_intensity_kg_per_kwh if carbon_intensity_kg_per_kwh is None else float(carbon_intensity_kg_per_kwh)
+    base_total_gb = sum(float(baseline_volumes_gb.get(t, 0.0)) for t in tiers)
+    eff_corpus_tb = (base_total_gb / GB_PER_TB) if corpus_tb is None else float(corpus_tb)
+
+    base_tier_co2 = {
+        t: tier_co2_breakdown_kg_yr(
+            t, float(baseline_volumes_gb.get(t, 0.0)), pm, pue=eff_pue, carbon_intensity_kg_per_kwh=eff_carbon
+        )[2]
+        for t in tiers
+    }
+    post_tier_co2 = {
+        t: tier_co2_breakdown_kg_yr(
+            t, float(post_volumes_gb.get(t, 0.0)), pm, pue=eff_pue, carbon_intensity_kg_per_kwh=eff_carbon
+        )[2]
+        for t in tiers
+    }
+
+    base_total = sum(base_tier_co2.values())
+    post_total = sum(post_tier_co2.values())
+    cold_residual = post_tier_co2["cold"]
+    infer_mig_co2 = joules_to_co2_kg(
+        overhead_joules, pm, pue=eff_pue, carbon_intensity_kg_per_kwh=eff_carbon
+    )
+    steady_state_net_saved = base_total - post_total
+    one_time_overhead = cloud_train_co2_kg + infer_mig_co2
+    net_saved = steady_state_net_saved - one_time_overhead
+
+    safety_violation = (white_fdr_fraction > white_fdr_cap) or (salvageable_fdr_fraction > salvageable_fdr_cap)
+    constrained_saved: float | None = None if safety_violation else net_saved
+
+    lag_day7 = steady_state_net_saved * deprov_lag_factor(7.0, pm.deprov_tau_days)
+    lag_day30 = steady_state_net_saved * deprov_lag_factor(30.0, pm.deprov_tau_days)
+    if eff_corpus_tb > 0 and steady_state_net_saved > 0:
+        breakeven_tb: float | None = one_time_overhead / (steady_state_net_saved / eff_corpus_tb)
+    else:
+        breakeven_tb = None
+
+    return FourTierCarbonResult(
+        corpus_tb=eff_corpus_tb,
+        pue=eff_pue,
+        carbon_intensity_kg_per_kwh=eff_carbon,
+        baseline_tier_co2_kg_yr=base_tier_co2,
+        post_tier_co2_kg_yr=post_tier_co2,
+        baseline_total_co2_kg_yr=base_total,
+        post_total_co2_kg_yr=post_total,
+        cold_residual_co2_kg_yr=cold_residual,
+        cloud_train_co2_kg=cloud_train_co2_kg,
+        infer_and_migration_co2_kg=infer_mig_co2,
+        steady_state_net_co2_saved_kg_yr=steady_state_net_saved,
+        net_co2_saved_kg_yr=net_saved,
+        white_fdr_fraction=float(white_fdr_fraction),
+        salvageable_fdr_fraction=float(salvageable_fdr_fraction),
+        safety_violation=bool(safety_violation),
+        safety_constrained_net_co2_saved_kg_yr=constrained_saved,
+        lagged_saved_day7_kg_yr=lag_day7,
+        lagged_saved_day30_kg_yr=lag_day30,
+        breakeven_corpus_tb=breakeven_tb,
+    )
+
+
 def tier_power_kw(
     volume_gb: float,
     tier_cfg: TierPowerConfig,
