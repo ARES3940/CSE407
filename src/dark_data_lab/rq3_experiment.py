@@ -90,14 +90,30 @@ def _cross_dir_dedup(
     """Cross-directory byte-verified dedup across entire datastore (zero oracle leakage).
 
     Always retains the copy ranking highest on observable metadata
-    (:func:`_keeper_priority`). Returns ``(removed_ids, dedup_bytes, dedup_count)``.
+    (:func:`_keeper_priority`). Hashes size-colliding candidates once in
+    ``rel_path`` order for HDD/filesystem locality (identical results, far fewer
+    random seeks) and performs byte-for-byte verification on digest matches.
+    Returns ``(removed_ids, dedup_bytes, dedup_count)``.
     """
     by_size: dict[int, list[dict[str, Any]]] = {}
     for rec in df.to_dict(orient="records"):
-        p = ds_root / str(rec["rel_path"])
-        if not p.is_file():
-            continue
         by_size.setdefault(int(rec["size_bytes"]), []).append(rec)
+
+    # Collect only files belonging to colliding size_bytes buckets and sweep in
+    # rel_path order so physical disk reads stay sequential.
+    candidates: list[dict[str, Any]] = []
+    for group in by_size.values():
+        if len(group) >= 2:
+            candidates.extend(group)
+    candidates.sort(key=lambda r: str(r["rel_path"]))
+
+    digests: dict[str, str] = {}
+    for rec in candidates:
+        p = ds_root / str(rec["rel_path"])
+        try:
+            digests[str(rec["file_id"])] = _sha256_file(p)
+        except OSError:
+            continue
 
     removed_ids: set[str] = set()
     dedup_bytes = 0
@@ -106,14 +122,15 @@ def _cross_dir_dedup(
     for size, group in by_size.items():
         if len(group) < 2:
             continue
-        group.sort(key=_keeper_priority, reverse=True)
+        group_with_digest = [r for r in group if str(r["file_id"]) in digests]
+        if len(group_with_digest) < 2:
+            continue
+        group_with_digest.sort(key=_keeper_priority, reverse=True)
         keepers: dict[str, tuple[Path, dict[str, Any]]] = {}
-        for rec in group:
+        for rec in group_with_digest:
+            fid = str(rec["file_id"])
+            digest = digests[fid]
             p = ds_root / str(rec["rel_path"])
-            try:
-                digest = _sha256_file(p)
-            except OSError:
-                continue
             first = keepers.get(digest)
             if first is None:
                 keepers[digest] = (p, rec)
@@ -124,7 +141,7 @@ def _cross_dir_dedup(
                     p.unlink()
                 except OSError:
                     continue
-                removed_ids.add(str(rec["file_id"]))
+                removed_ids.add(fid)
                 dedup_bytes += size
                 dedup_count += 1
     return removed_ids, dedup_bytes, dedup_count
