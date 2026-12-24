@@ -7,6 +7,7 @@ CONFIG_PATH="config/experiment.yaml"
 MODE="quick"
 SAMPLE_FRACTION="0.80"
 FORCE_INGEST="0"
+RESUME_INGEST="0"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -14,6 +15,7 @@ while [[ $# -gt 0 ]]; do
     --mode) MODE="$2"; shift 2 ;;
     --sample-fraction) SAMPLE_FRACTION="$2"; shift 2 ;;
     --force-ingest) FORCE_INGEST="1"; shift ;;
+    --resume) RESUME_INGEST="1"; shift ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -81,8 +83,10 @@ done
 if [[ "$FORCE_INGEST" == "1" ]] || ! pct exec "$CT_STORAGE" -- test -f "$DATASTORE/manifest.parquet"; then
   rm -f "$RESULTS_DIR/classification_results.parquet" "$RESULTS_DIR/inference_metrics.json"
   if [[ "$MODE" == "full" ]]; then
-    echo "Materializing FULL held-out corpus on CT$CT_STORAGE..."
-    pct exec "$CT_STORAGE" -- $CLEAN_ENV bash -c "cd /opt/dark-data-lab && /opt/dark-data-lab/.venv/bin/python -m dark_data_lab.ingest_corpus --config config/experiment.yaml --raw-dir /opt/dark-data-lab/raw-datasets --datastore $DATASTORE --results-dir /opt/dark-data-lab/results"
+    echo "Materializing FULL held-out corpus on CT$CT_STORAGE (resume=$RESUME_INGEST)..."
+    EXTRA_FLAG=""
+    [[ "$RESUME_INGEST" == "1" ]] && EXTRA_FLAG="--no-clean"
+    pct exec "$CT_STORAGE" -- $CLEAN_ENV bash -c "cd /opt/dark-data-lab && /opt/dark-data-lab/.venv/bin/python -m dark_data_lab.ingest_corpus --config config/experiment.yaml --raw-dir /opt/dark-data-lab/raw-datasets --datastore $DATASTORE --results-dir /opt/dark-data-lab/results $EXTRA_FLAG"
   else
     echo "Materializing QUICK (1 GB) held-out corpus on CT$CT_STORAGE..."
     pct exec "$CT_STORAGE" -- $CLEAN_ENV bash -c "cd /opt/dark-data-lab && /opt/dark-data-lab/.venv/bin/python -m dark_data_lab.ingest_corpus --config config/experiment.yaml --raw-dir /opt/dark-data-lab/raw-datasets --datastore $DATASTORE --results-dir /opt/dark-data-lab/results --dry-run-small 1"

@@ -349,14 +349,65 @@ def materialize_corpus(
         planned_pdf_bytes = 0
         non_pdf_budget_used = int(total_bytes)
         pdf_byte_cap = max(0, target_bytes - non_pdf_budget_used)
-        if pdf_jobs and pdf_byte_cap > 0:
+        # Remove any half-written .pdf.part files from an interrupted run.
+        arxiv_dir = ds_root / "arxiv"
+        if arxiv_dir.is_dir():
+            for stale_part in arxiv_dir.rglob("*.pdf.part"):
+                try:
+                    stale_part.unlink()
+                except OSError:
+                    pass
+
+        # Reuse already-valid %PDF files when clean=False (resume after reboot/interrupt).
+        remaining_pdf_jobs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        reused_ok = 0
+        if not clean:
+            for r_chk, info_chk in pdf_jobs:
+                rel_chk = str(r_chk["rel_path"])
+                if not rel_chk.endswith(".pdf"):
+                    rel_chk = str(Path(rel_chk).with_suffix(".pdf"))
+                dest_chk = ds_root / rel_chk
+                if dest_chk.is_file():
+                    try:
+                        with dest_chk.open("rb") as fh:
+                            first = fh.read(65536)
+                            if first[:4] == b"%PDF":
+                                h = hashlib.sha256()
+                                sz = 0
+                                chunk = first
+                                while chunk:
+                                    sz += len(chunk)
+                                    h.update(chunk)
+                                    chunk = fh.read(65536)
+                                if planned_pdf_bytes + sz <= pdf_byte_cap:
+                                    os.utime(dest_chk, (float(r_chk["last_access_ts"]), float(r_chk["created_ts"])))
+                                    written_pdfs[str(r_chk["file_id"])] = (rel_chk, sz, h.hexdigest())
+                                    planned_pdf_bytes += sz
+                                    pdf_fetched_ok += 1
+                                    reused_ok += 1
+                                    continue
+                                else:
+                                    dest_chk.unlink()
+                                    continue
+                    except OSError:
+                        pass
+                remaining_pdf_jobs.append((r_chk, info_chk))
+            if reused_ok:
+                print(
+                    f"[arxiv] reused {reused_ok} valid cached PDFs ({planned_pdf_bytes/1e6:.1f} MB) from disk",
+                    flush=True,
+                )
+        else:
+            remaining_pdf_jobs = pdf_jobs
+
+        if remaining_pdf_jobs and planned_pdf_bytes < int(pdf_byte_cap * 0.995) and pdf_byte_cap > 0:
             print(
-                f"[arxiv] streaming up to {len(pdf_jobs)} held-out PDFs from GCS mirror "
-                f"(cap={pdf_byte_cap/1e6:.0f} MB, workers={lim.pdf_fetch_workers}, constant-RAM streaming)...",
+                f"[arxiv] streaming up to {len(remaining_pdf_jobs)} held-out PDFs from GCS mirror "
+                f"(cap={pdf_byte_cap/1e6:.0f} MB, used={planned_pdf_bytes/1e6:.1f} MB, workers={lim.pdf_fetch_workers}, constant-RAM streaming)...",
                 flush=True,
             )
             max_in_flight = max(lim.pdf_fetch_workers * 2, 16)
-            job_iter = iter(pdf_jobs)
+            job_iter = iter(remaining_pdf_jobs)
             done_cnt = 0
             stop_submitting = False
             pool = concurrent.futures.ThreadPoolExecutor(max_workers=lim.pdf_fetch_workers)
