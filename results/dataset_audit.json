@@ -1,0 +1,260 @@
+{
+  "all": {
+    "total_rows": 414395,
+    "total_bytes": 1872771926,
+    "class_counts": {
+      "white": 135478,
+      "grey": 128917,
+      "dark": 150000
+    },
+    "extensions_by_class": {
+      "white": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ],
+      "grey": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ],
+      "dark": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ]
+    },
+    "overlapping_extensions_all_classes": [
+      ".csv",
+      ".eml",
+      ".json",
+      ".log",
+      ".pdf",
+      ".tex",
+      ".txt"
+    ],
+    "timestamp_ranges_by_class": {
+      "white": {
+        "min_created_ts": 925479180.0,
+        "max_created_ts": 1797428762.0
+      },
+      "grey": {
+        "min_created_ts": 884050320.0,
+        "max_created_ts": 1732729492.0
+      },
+      "dark": {
+        "min_created_ts": 921088260.0,
+        "max_created_ts": 1610931543.0
+      }
+    },
+    "has_global_timestamp_overlap": true,
+    "duplicate_rows": 102012,
+    "duplicate_bytes_summary": {
+      "duplicate_groups": 60431,
+      "redundant_files": 102012,
+      "redundant_bytes": 185449510,
+      "redundant_pct_of_corpus": 9.9024,
+      "cross_class_groups": 58918,
+      "cross_class_redundant_bytes": 181149351,
+      "cross_class_redundant_pct_of_corpus": 9.6728
+    },
+    "superseded_rows": 22000,
+    "dark_subtypes": {
+      "none": 264395,
+      "rot_duplicate": 100256,
+      "rot_deleted": 19744,
+      "rot_obsolete": 7217,
+      "cold_salvageable": 783,
+      "rot_superseded": 22000
+    }
+  },
+  "train": {
+    "total_rows": 290075,
+    "total_bytes": 1146848292,
+    "class_counts": {
+      "white": 86812,
+      "grey": 97053,
+      "dark": 106210
+    },
+    "extensions_by_class": {
+      "white": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ],
+      "grey": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ],
+      "dark": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ]
+    },
+    "overlapping_extensions_all_classes": [
+      ".csv",
+      ".eml",
+      ".json",
+      ".log",
+      ".pdf",
+      ".tex",
+      ".txt"
+    ],
+    "timestamp_ranges_by_class": {
+      "white": {
+        "min_created_ts": 925479180.0,
+        "max_created_ts": 1548156963.0
+      },
+      "grey": {
+        "min_created_ts": 884050320.0,
+        "max_created_ts": 1548156975.0
+      },
+      "dark": {
+        "min_created_ts": 921088260.0,
+        "max_created_ts": 1548156976.0
+      }
+    },
+    "has_global_timestamp_overlap": true,
+    "duplicate_rows": 81711,
+    "duplicate_bytes_summary": {
+      "duplicate_groups": 47042,
+      "redundant_files": 81711,
+      "redundant_bytes": 132589005,
+      "redundant_pct_of_corpus": 11.5612,
+      "cross_class_groups": 46507,
+      "cross_class_redundant_bytes": 131968972,
+      "cross_class_redundant_pct_of_corpus": 11.5071
+    },
+    "superseded_rows": 16340,
+    "dark_subtypes": {
+      "rot_superseded": 16340,
+      "none": 183865,
+      "rot_duplicate": 86222,
+      "rot_deleted": 138,
+      "rot_obsolete": 2986,
+      "cold_salvageable": 524
+    }
+  },
+  "test": {
+    "total_rows": 124320,
+    "total_bytes": 725923634,
+    "class_counts": {
+      "white": 48666,
+      "grey": 31864,
+      "dark": 43790
+    },
+    "extensions_by_class": {
+      "white": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ],
+      "grey": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ],
+      "dark": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ]
+    },
+    "overlapping_extensions_all_classes": [
+      ".csv",
+      ".eml",
+      ".json",
+      ".log",
+      ".pdf",
+      ".tex",
+      ".txt"
+    ],
+    "timestamp_ranges_by_class": {
+      "white": {
+        "min_created_ts": 989416800.0,
+        "max_created_ts": 1797428762.0
+      },
+      "grey": {
+        "min_created_ts": 989416800.0,
+        "max_created_ts": 1732729492.0
+      },
+      "dark": {
+        "min_created_ts": 989416800.0,
+        "max_created_ts": 1610931543.0
+      }
+    },
+    "has_global_timestamp_overlap": true,
+    "duplicate_rows": 18477,
+    "duplicate_bytes_summary": {
+      "duplicate_groups": 11576,
+      "redundant_files": 18477,
+      "redundant_bytes": 50617752,
+      "redundant_pct_of_corpus": 6.9729,
+      "cross_class_groups": 10597,
+      "cross_class_redundant_bytes": 46932812,
+      "cross_class_redundant_pct_of_corpus": 6.4653
+    },
+    "superseded_rows": 5660,
+    "dark_subtypes": {
+      "none": 80530,
+      "rot_superseded": 5660,
+      "rot_duplicate": 14034,
+      "rot_deleted": 19606,
+      "rot_obsolete": 4231,
+      "cold_salvageable": 259
+    }
+  },
+  "split": {
+    "t_split_per_source": {
+      "arxiv": 1543710418.3,
+      "enron": 989416800.0,
+      "zanbil": 1548156976.3
+    },
+    "ref_ts_per_source": {
+      "arxiv": 1797428762.0,
+      "enron": 1040459085.0,
+      "zanbil": 1548228449.0
+    },
+    "cross_split_organic_duplicates": 1824,
+    "n_train": 290075,
+    "n_test": 124320
+  }
+}

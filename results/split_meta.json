@@ -1,0 +1,15 @@
+{
+  "t_split_per_source": {
+    "arxiv": 1543710418.3,
+    "enron": 989416800.0,
+    "zanbil": 1548156976.3
+  },
+  "ref_ts_per_source": {
+    "arxiv": 1797428762.0,
+    "enron": 1040459085.0,
+    "zanbil": 1548228449.0
+  },
+  "cross_split_organic_duplicates": 1824,
+  "n_train": 290075,
+  "n_test": 124320
+}

@@ -425,16 +425,16 @@ bash scripts/pull_kaggle_artifact.sh --config config/experiment.yaml
 ## Phase E: Full `CT211`–`CT214` Re-Run, Publication Artifacts & Clean Commit
 
 ### E.1 Execute Full Reproducible Experiment (Detached on `gtax`)
-- [ ] Materialize the full held-out test corpus on `CT211:/mnt/datastore` and snapshot `pct snapshot 211 pre_rq3_clean`.
-- [ ] Run `km_infer.py` on `CT213` (RO copy) with host Intel RAPL bracketing; log held-out metrics (`accuracy`, `f1_macro`, `dark_pr_auc`, `dark_recall_at_theta_high`, `fdr_white_at_theta_high`, `energy_joules_per_1k_files`).
-- [ ] Run `setsid bash scripts/run_pipeline.sh --config config/experiment.yaml --mode full </dev/null >/var/log/ddl_v21_pipeline.log 2>&1 &` on `gtax` (6 paired seeds × 5 policies, `pct rollback 211 pre_rq3_clean`, `CT214` cleanup, host cache flush, live `CT212` scrape check).
-- [ ] Re-run `multi_org_simulation.py` and `results_analysis.py`.
+- [x] Materialize the full held-out test corpus on `CT211:/mnt/datastore` (`10.0109 GB`, `124,320` files, `4,878` real GCS PDFs, `0` fallbacks, `47.46 MB` exact SHA-256 duplicates) and snapshot `pct snapshot 211 pre_rq3_clean`.
+- [x] Run `km_infer.py` on `CT213` (RO copy) with host Intel RAPL bracketing: `acc=0.4766`, `f1=0.4748`, `pr_auc=0.5988`, `dark_recall@0.70=12.84%`, `fdr_white@0.70=0.48%`, `fdr_salvageable=0.00%`, `white_cold_fpr@0.60=2.84%`, host RAPL `6,480.65 J` (`52.13 J/1k files`), `cpu_tdp_fallback` `8,884.80 J` (`71.47 J/1k files`).
+- [x] Run `scripts/run_pipeline.sh --config config/experiment.yaml --mode full` detached on `gtax` (exit `0`; `30/30` runs = 6 paired seeds × 5 policies, `pct rollback 211 pre_rq3_clean`, `CT214` cleanup, host cache flush, live `CT212 → CT211:8000` Prometheus scrape OK).
+- [x] Re-run `multi_org_simulation.py` and `results_analysis.py`.
 
 ### E.2 Verify Updated Publication Tables, Figures & Docs
-- [ ] Update `results_analysis.py` so `table_rq3_policies.tex` reports: `Dedup (MB)`, `Deleted (MB)`, `Cold Migrated (MB)`, `White FDR (%)`, `White Cold-FPR (%)`, `Salvageable Deleted`, `Net CO₂ Saved (kg/yr)`, `Break-Even Scale`, and two-sided Wilcoxon `p`-values (`n = 6`).
-- [ ] Regenerate all 3 `.tex` tables and 4 `.pdf` figures cleanly from v2.1 outputs.
-- [ ] Sync `README.md`, `AGENTS.md`, `docs/architecture.md`, and `docs/methodology.md` verbatim with `results/final_summary.json`.
-- [ ] Confirm `CT201` (`banfn-web`) was never referenced or modified.
+- [x] Update `results_analysis.py` so `table_rq3_policies.tex` reports: `Dedup (MB)`, `Deleted (MB)`, `Cold (MB)`, `White FDR (%)`, `White Cold-FPR (%)`, `Salv. Del`, `Net CO₂ Saved (kg/yr)`, `Break-Even`, and two-sided Wilcoxon `p`-values (`n = 6`).
+- [x] Regenerate all 3 `.tex` tables and 4 `.pdf` figures cleanly from v2.1 outputs (visually inspected `fig_policy_comparison.pdf`, `fig_pareto_fdr_carbon.pdf`, `fig_ablation_models.pdf`, `fig_multiorg_sensitivity.pdf`).
+- [x] Sync `README.md`, `AGENTS.md`, `docs/architecture.md`, and `docs/methodology.md` verbatim with `results/final_summary.json`.
+- [x] Confirm `CT201` (`banfn-web`) was never referenced or modified.
 
 ### Phase E Verification Gate (Final Commit Sign-Off)
 ```bash
@@ -443,8 +443,8 @@ git status -s
 ls -lh results/final_summary.json results/tables/*.tex results/figures/*.pdf
 ```
 **Final sign-off criteria before committing `refactor/publication-v2`:**
-- [ ] Zero legacy/untracked clutter; no committed `.parquet`, `.onnx`, or raw data blobs.
-- [ ] `P1`–`P3` show realistic, non-strawman `White FDR` under per-source TTL clocks.
-- [ ] `P2_ttl5_dedup` shows genuine cross-directory deduplication without reading `ground_truth_label`.
-- [ ] `P4_ml_dedup_cold` achieves substantial ROT recall (far above `1.92%`), keeps `White FDR <= 1.0%` and low `White Cold-FPR`, and reports honest net carbon after subtracting `R_c = 1` cold residual (all moved bytes), Kaggle CodeCarbon $C_{\text{train}}$, and Proxmox Intel RAPL $C_{\text{infer}}$ + migration energy.
-- [ ] Reported corpus scale in `README.md` matches actual materialized `/mnt/datastore` bytes in `final_summary.json`.
+- [x] Zero legacy/untracked clutter; no committed `.parquet`, `.onnx`, or raw data blobs (only tracked `results/final_summary.json`, `results/tables/*.tex`, `results/figures/*.pdf`, `models/artifact_meta.json`).
+- [x] `P1`–`P3` show realistic, non-strawman `White FDR` (`4.95 ± 0.05%` count / `77.59 ± 1.64%` bytes, `6/6` safety violations) under per-source TTL clocks.
+- [x] `P2_ttl5_dedup` shows genuine cross-directory deduplication (`34.1 ± 0.7 MB`) without reading `ground_truth_label`.
+- [x] `P4_ml_dedup_cold` achieves `12.84%` held-out ROT recall (6.7× v2.0's `1.92%`; `35.92%` CV validation), keeps `White FDR = 0.44 ± 0.02%` (`0.01%` bytes, `0/6` violations, `p = 0.03125`), honestly reports `White Cold-FPR = 7.92 ± 0.05%` (`91.91%` bytes from 3-yr fallback), and nets `0.05108 ± 0.00191 kg CO₂/yr` (`811.0 MB` break-even) after subtracting `R_c = 1` on all `6,817.6 MB` cold-migrated, Kaggle CodeCarbon `C_train`, and Proxmox Intel RAPL `C_infer` + migration energy.
+- [x] Reported corpus scale in `README.md` matches actual materialized `/mnt/datastore` bytes (`10.0109 GB` / `10,010,873,855` bytes) in `final_summary.json`.

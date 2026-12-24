@@ -1,0 +1,109 @@
+{
+  "repro_metadata": {
+    "git_commit": "e785eeeb712c95352b7c38028e31da7630be62ab",
+    "timestamp_utc": "2026-12-24T07:54:59.985296+00:00",
+    "config_hash": "5fa805c0bc1cd300a4e18bf03f52b47bd740dc989722dde1486429a81372a6cf",
+    "model_artifact_sha256": "9a2a8b3de8b96ff0535d6dcd98114d09e71c168038a204acca06a17d2186ab77",
+    "seeds": [
+      7,
+      19,
+      42,
+      73,
+      101,
+      137
+    ]
+  },
+  "datastore_dir": "/mnt/datastore",
+  "manifest_path": "/mnt/datastore/manifest.parquet",
+  "dry_run_small_gb": null,
+  "total_bytes": 10010873855,
+  "total_gb_decimal": 10.010874,
+  "pdf_fetched_ok": 4878,
+  "pdf_meta_fallbacks": 0,
+  "t_split_per_source": {
+    "arxiv": 1543710418.3,
+    "enron": 989416800.0,
+    "zanbil": 1548156976.3
+  },
+  "audit": {
+    "total_rows": 124320,
+    "total_bytes": 10010873855,
+    "class_counts": {
+      "white": 48666,
+      "grey": 31864,
+      "dark": 43790
+    },
+    "extensions_by_class": {
+      "white": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ],
+      "grey": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ],
+      "dark": [
+        ".csv",
+        ".eml",
+        ".json",
+        ".log",
+        ".pdf",
+        ".tex",
+        ".txt"
+      ]
+    },
+    "overlapping_extensions_all_classes": [
+      ".csv",
+      ".eml",
+      ".json",
+      ".log",
+      ".pdf",
+      ".tex",
+      ".txt"
+    ],
+    "timestamp_ranges_by_class": {
+      "white": {
+        "min_created_ts": 989416800.0,
+        "max_created_ts": 1797428762.0
+      },
+      "grey": {
+        "min_created_ts": 989416800.0,
+        "max_created_ts": 1732729492.0
+      },
+      "dark": {
+        "min_created_ts": 989416800.0,
+        "max_created_ts": 1610931543.0
+      }
+    },
+    "has_global_timestamp_overlap": true,
+    "duplicate_rows": 15829,
+    "duplicate_bytes_summary": {
+      "duplicate_groups": 8928,
+      "redundant_files": 15829,
+      "redundant_bytes": 47462412,
+      "redundant_pct_of_corpus": 0.4741,
+      "cross_class_groups": 7949,
+      "cross_class_redundant_bytes": 43777472,
+      "cross_class_redundant_pct_of_corpus": 0.4373
+    },
+    "superseded_rows": 5660,
+    "dark_subtypes": {
+      "none": 80530,
+      "rot_duplicate": 14034,
+      "rot_deleted": 19606,
+      "rot_obsolete": 4231,
+      "cold_salvageable": 259,
+      "rot_superseded": 5660
+    }
+  }
+}

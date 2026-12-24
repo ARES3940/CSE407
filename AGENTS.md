@@ -17,7 +17,7 @@ Hybrid Cloud-Train / On-Prem-Infer dark-data laboratory (`CSE407`, v2.1) compari
 - `models/artifact_meta.json` — committed provenance (SHA-256, library versions, `T_split`, `ref_ts_per_source`, CodeCarbon $C_{\text{train}}$; `model.onnx` is gitignored)
 - `src/dark_data_lab/` — `config.py`, `power_model.py`, `energy_meter.py`, `features.py`, `dataset_split.py`, `ingest_corpus.py`, `km_train.py`, `km_infer.py`, `rq3_experiment.py`, `multi_org_simulation.py`, `metrics_exporter.py`, `results_analysis.py`
 - `scripts/` — `pull_kaggle_artifact.sh`, `download_test_sources.sh`, `provision_lxc.sh`, `run_pipeline.sh`
-- `tests/` — `test_power_model.py`, `test_leakage.py` (and `test_rq3.py` added in Phase D)
+- `tests/` — `test_power_model.py`, `test_leakage.py`, `test_rq3.py`
 
 ## Non-Negotiable Rules
 
